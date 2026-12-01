@@ -5,7 +5,7 @@ import { updateMonthlyTokenUsage } from '@/app/utils/monthlyTokenUsage';
 import { GUEST_TOKEN_LIMIT, TOKEN_TO_CREDIT_RATIO, getTokenLimit, tokensToCredits } from '@/app/config/plans';
 import type { Identity } from '@/app/lib/identity/server';
 import { isAdmin } from '@/app/lib/identity/admin';
-import { recordAiUsage } from '@/app/lib/analytics/store';
+import { apiClientOf, recordAiUsage, recordClientAiUsage } from '@/app/lib/analytics/store';
 
 /**
  * 伺服器端額度檢查與記帳。
@@ -175,8 +175,18 @@ export async function checkCredits(identity: Identity, request: Request): Promis
 /** 記錄用量。記帳失敗只記 log，不影響已完成的回應。 */
 export async function recordUsage(identity: Identity, usage: TokenUsage, request: Request): Promise<void> {
   try {
+    // 原生 App 的呼叫另外計數（/site-analytics 的 Android 欄位）；內部自行吞掉錯誤
+    const client = apiClientOf(request);
+    const clientStat = client
+      ? recordClientAiUsage(
+          client,
+          identity.kind,
+          identity.kind === 'member' ? identity.userId : identity.id,
+          usage.total_tokens || 0
+        )
+      : Promise.resolve();
     if (identity.kind === 'member') {
-      await updateMonthlyTokenUsage(identity.userId, usage);
+      await Promise.all([updateMonthlyTokenUsage(identity.userId, usage), clientStat]);
       return;
     }
     const day = todayKey();
@@ -185,6 +195,7 @@ export async function recordUsage(identity: Identity, usage: TokenUsage, request
       addTotalTokens(`guestip_${getClientIp(request)}`, day, usage),
       addTotalTokens(GUEST_BUDGET_PARTITION, day, usage),
       recordAiUsage('guest', identity.id, usage.total_tokens || 0),
+      clientStat,
     ]);
   } catch (e) {
     console.error('[credits] 記錄用量失敗:', { id: identity.id, usage, error: e });

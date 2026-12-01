@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { updateMonthlyTokenUsage } from '@/app/utils/monthlyTokenUsage';
 import { requireMember } from '@/app/lib/identity/server';
+import { apiClientOf, recordClientAiUsage } from '@/app/lib/analytics/store';
 
 /**
  * POST /api/usage/update-tokens
@@ -114,6 +115,8 @@ export async function POST(request: Request) {
     console.log('[update-tokens] Deducting tokens:', { userId, type, estimatedPages, usage });
 
     await updateMonthlyTokenUsage(userId, usage);
+    const client = apiClientOf(request);
+    if (client) await recordClientAiUsage(client, 'member', String(userId), usage.total_tokens);
 
     return NextResponse.json({ success: true, deducted: usage });
   } catch (error: any) {

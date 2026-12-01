@@ -14,10 +14,11 @@ import { recordPageHit, utcDay, type TrackedSite } from '@/app/lib/analytics/sto
 /**
  * 公開的瀏覽紀錄接收端（navigator.sendBeacon）。
  *
- * 來源：WordPress 頁尾腳本（wp-mu-plugins/a4k-visit-stats.php，site=wp）
- *       與 app 的 VisitTracker 元件（site=app）。
+ * 來源：WordPress 頁尾腳本（wp-mu-plugins/a4k-visit-stats.php，site=wp）、
+ *       app 的 VisitTracker 元件（site=app）與原生 Android App 的畫面切換（site=android，
+ *       mobile/src/analytics.ts；沒有 Origin，以 x-a4k-client: android 標頭辨識）。
  *
- * - 只接受白名單 Origin，擋掉沒有 Origin 的直接呼叫
+ * - 網頁只接受白名單 Origin；沒有 Origin 的只接受原生 App（且只能寫 site=android）
  * - 機器人 UA 不記錄
  * - 不保存 IP：訪客以 sha256(鹽 + 日期 + IP + UA) 前 16 碼去重，隔天無法對應
  * - 每個執行個體每 IP 每分鐘最多 60 筆，避免被灌爆寫入量
@@ -95,19 +96,23 @@ export async function OPTIONS(request: Request) {
 
 export async function POST(request: Request) {
   const origin = request.headers.get('origin');
-  if (!origin || !allowedOrigins(request).includes(origin)) {
+  // 網頁（WordPress／app）一律帶 Origin，須在白名單內；
+  // 原生 Android App 沒有 Origin，改以 x-a4k-client 標頭辨識，且只能記 site=android
+  const fromNativeApp = !origin && request.headers.get('x-a4k-client') === 'android';
+  if (!fromNativeApp && (!origin || !allowedOrigins(request).includes(origin))) {
     return new NextResponse(null, { status: 403 });
   }
-  const headers = corsHeaders(origin);
+  const headers = corsHeaders(fromNativeApp ? null : origin);
   const done = () => new NextResponse(null, { status: 204, headers });
 
   const ua = request.headers.get('user-agent') || '';
-  if (isBot(ua)) return done();
+  // App 的 HTTP 用戶端 UA（okhttp）會被當成機器人，所以只對網頁做機器人判定
+  if (!fromNativeApp && isBot(ua)) return done();
 
   const ip = clientIp(request);
   if (rateLimited(ip)) return new NextResponse(null, { status: 429, headers });
 
-  let payload: { site?: unknown; path?: unknown; ref?: unknown; tz?: unknown };
+  let payload: { site?: unknown; path?: unknown; ref?: unknown; tz?: unknown; vid?: unknown; v?: unknown };
   try {
     const text = await request.text();
     if (text.length > MAX_BODY_BYTES) return new NextResponse(null, { status: 413, headers });
@@ -116,24 +121,46 @@ export async function POST(request: Request) {
     return new NextResponse(null, { status: 400, headers });
   }
 
-  const site = payload.site === 'wp' || payload.site === 'app' ? (payload.site as TrackedSite) : null;
+  const site: TrackedSite | null = fromNativeApp
+    ? payload.site === 'android' ? 'android' : null
+    : payload.site === 'wp' || payload.site === 'app' ? payload.site : null;
   const path = normalizePath(String(payload.path ?? ''));
   if (!site || !path) return new NextResponse(null, { status: 400, headers });
 
-  const host = (request.headers.get('host') || '').split(':')[0].toLowerCase();
-  const ref = typeof payload.ref === 'string' ? payload.ref.slice(0, 500) : '';
   const tz = typeof payload.tz === 'string' ? payload.tz.slice(0, 64) : '';
+  const country = headerCountry(request) || countryFromTimezone(tz);
+  const day = utcDay();
 
   try {
+    if (fromNativeApp) {
+      // 安裝時產生的隨機 ID（不含個資），與日期一起雜湊後只用來算「當日不重複」
+      const vid = typeof payload.vid === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(payload.vid) ? payload.vid : null;
+      if (!vid) return new NextResponse(null, { status: 400, headers });
+      const version = typeof payload.v === 'string' && /^[0-9A-Za-z.()+-]{1,24}$/.test(payload.v) ? payload.v : '?';
+      await recordPageHit({
+        site,
+        path,
+        referrer: null,
+        country,
+        device: deviceType(ua) === 'tablet' ? 'tablet' : 'mobile',
+        browser: `App ${version}`,
+        os: 'Android',
+        visitorHash: visitorHash('app', vid, day),
+      });
+      return done();
+    }
+
+    const host = (request.headers.get('host') || '').split(':')[0].toLowerCase();
+    const ref = typeof payload.ref === 'string' ? payload.ref.slice(0, 500) : '';
     await recordPageHit({
       site,
       path,
       referrer: referrerName(ref, host ? [host] : []),
-      country: headerCountry(request) || countryFromTimezone(tz),
+      country,
       device: deviceType(ua),
       browser: browserName(ua),
       os: osName(ua),
-      visitorHash: visitorHash(ip, ua, utcDay()),
+      visitorHash: visitorHash(ip, ua, day),
     });
   } catch (error) {
     console.error('[analytics] 寫入瀏覽紀錄失敗:', error);

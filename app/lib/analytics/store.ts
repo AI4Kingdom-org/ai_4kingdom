@@ -20,8 +20,15 @@ import { getDynamoDBConfig } from '@/app/utils/dynamodb';
  */
 
 export const ANALYTICS_TABLE = process.env.SITE_ANALYTICS_TABLE || 'SiteAnalytics';
-export type TrackedSite = 'wp' | 'app';
-export const TRACKED_SITES: TrackedSite[] = ['wp', 'app'];
+/** wp = WordPress 網站、app = Next.js app 網頁、android = 原生 Android App（mobile/）的畫面。 */
+export type TrackedSite = 'wp' | 'app' | 'android';
+export const TRACKED_SITES: TrackedSite[] = ['wp', 'app', 'android'];
+
+/** 呼叫 API 的用戶端；原生 App 每個請求都帶 x-a4k-client 標頭。 */
+export type ApiClient = 'android';
+export function apiClientOf(request: Request): ApiClient | null {
+  return request.headers.get('x-a4k-client') === 'android' ? 'android' : null;
+}
 
 const VISITOR_TTL_SECONDS = 3 * 24 * 60 * 60;
 
@@ -128,6 +135,29 @@ export async function recordAiUsage(kind: 'member' | 'guest', userKey: string, t
     });
   } catch (error) {
     console.error('[analytics] 記錄 AI 用量失敗:', error);
+  }
+}
+
+/**
+ * 另外記錄來自原生 App 的 AI 呼叫（androidRequests／androidTokens／androidUsers），
+ * 是 recordAiUsage 全站總數的子集，不會重複加進總數。
+ */
+export async function recordClientAiUsage(
+  client: ApiClient,
+  kind: 'member' | 'guest',
+  userKey: string,
+  totalTokens: number
+): Promise<void> {
+  try {
+    const day = utcDay();
+    const isNewUser = await markFirstSeen(`V#ai#${day}`, `${client}#${kind}#${userKey}`);
+    await addCounters(`D#ai#${day}`, 'total', {
+      [`${client}Requests`]: 1,
+      [`${client}Tokens`]: Math.max(0, Math.round(totalTokens || 0)),
+      [`${client}Users`]: isNewUser ? 1 : 0,
+    });
+  } catch (error) {
+    console.error('[analytics] 記錄 App AI 用量失敗:', error);
   }
 }
 
