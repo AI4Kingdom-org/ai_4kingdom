@@ -7,7 +7,7 @@ import { analyticsClient, mapLimit, readDay, TRACKED_SITES, utcDay, type DayItem
 /**
  * 網站流量統計（/site-analytics 後台頁）。僅限管理員。
  *
- * GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&site=all|wp|app （UTC 日，含頭尾，最多 366 天）
+ * GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&site=all|wp|app|android （UTC 日，含頭尾，最多 366 天）
  *
  * 資料來源：
  * - 瀏覽量／訪客／頁面／來源／國家／裝置：DynamoDB SiteAnalytics（見 app/lib/analytics/store.ts）
@@ -141,7 +141,7 @@ export async function GET(request: Request) {
   }
 
   const siteParam = url.searchParams.get('site');
-  const sites: TrackedSite[] = siteParam === 'wp' || siteParam === 'app' ? [siteParam] : TRACKED_SITES;
+  const sites: TrackedSite[] = TRACKED_SITES.includes(siteParam as TrackedSite) ? [siteParam as TrackedSite] : TRACKED_SITES;
 
   try {
     const jobs = [
@@ -165,10 +165,15 @@ export async function GET(request: Request) {
           day,
           wp: { views: 0, visitors: 0 } as Counter,
           app: { views: 0, visitors: 0 } as Counter,
+          android: { views: 0, visitors: 0 } as Counter,
           signups: signups.available ? signups.daily[day] || 0 : null,
           aiRequests: 0,
           aiUsers: 0,
           aiTokens: 0,
+          // 原生 App 的 AI 呼叫（上面 AI 總數的子集）
+          androidAiRequests: 0,
+          androidAiUsers: 0,
+          androidAiTokens: 0,
           aiGuestTokens: guestDailyTokens[day] || 0,
         },
       ])
@@ -185,6 +190,9 @@ export async function GET(request: Request) {
             row.aiRequests += num(item.requests);
             row.aiUsers += num(item.users);
             row.aiTokens += num(item.tokens);
+            row.androidAiRequests += num(item.androidRequests);
+            row.androidAiUsers += num(item.androidUsers);
+            row.androidAiTokens += num(item.androidTokens);
           }
           continue;
         }
@@ -208,17 +216,24 @@ export async function GET(request: Request) {
     const dailyRows = [...daily.values()];
     const totals = dailyRows.reduce(
       (acc, row) => {
-        acc.views += row.wp.views + row.app.views;
-        acc.visitors += row.wp.visitors + row.app.visitors;
+        acc.views += row.wp.views + row.app.views + row.android.views;
+        acc.visitors += row.wp.visitors + row.app.visitors + row.android.visitors;
         acc.wpViews += row.wp.views;
         acc.appViews += row.app.views;
+        acc.androidViews += row.android.views;
         acc.signups += row.signups || 0;
         acc.aiRequests += row.aiRequests;
         acc.aiUsers += row.aiUsers;
         acc.aiTokens += row.aiTokens;
+        acc.androidAiRequests += row.androidAiRequests;
+        acc.androidAiUsers += row.androidAiUsers;
+        acc.androidAiTokens += row.androidAiTokens;
         return acc;
       },
-      { views: 0, visitors: 0, wpViews: 0, appViews: 0, signups: 0, aiRequests: 0, aiUsers: 0, aiTokens: 0 }
+      {
+        views: 0, visitors: 0, wpViews: 0, appViews: 0, androidViews: 0, signups: 0,
+        aiRequests: 0, aiUsers: 0, aiTokens: 0, androidAiRequests: 0, androidAiUsers: 0, androidAiTokens: 0,
+      }
     );
 
     const sorted = (key: DimensionKey) =>

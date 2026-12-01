@@ -5,7 +5,8 @@ import Link from 'next/link';
 import styles from './SiteAnalytics.module.css';
 import { TOKEN_TO_CREDIT_RATIO } from '../config/plans';
 
-type SiteFilter = 'all' | 'wp' | 'app';
+type Site = 'wp' | 'app' | 'android';
+type SiteFilter = 'all' | Site;
 type Granularity = 'day' | 'month';
 
 interface Counter { views: number; visitors: number }
@@ -13,21 +14,27 @@ interface DailyRow {
   day: string;
   wp: Counter;
   app: Counter;
+  android: Counter;
   signups: number | null;
   aiRequests: number;
   aiUsers: number;
   aiTokens: number;
+  /** 原生 App 的 AI 呼叫（AI 總數的子集） */
+  androidAiRequests: number;
+  androidAiUsers: number;
+  androidAiTokens: number;
   aiGuestTokens: number;
 }
-interface DimensionRow { key: string; views: number; visitors: number; site?: 'wp' | 'app' }
+interface DimensionRow { key: string; views: number; visitors: number; site?: Site }
 interface StatsResponse {
   success: boolean;
   error?: string;
   from: string;
   to: string;
   totals: {
-    views: number; visitors: number; wpViews: number; appViews: number;
+    views: number; visitors: number; wpViews: number; appViews: number; androidViews: number;
     signups: number; aiRequests: number; aiUsers: number; aiTokens: number;
+    androidAiRequests: number; androidAiUsers: number; androidAiTokens: number;
   };
   daily: DailyRow[];
   pages: DimensionRow[];
@@ -40,7 +47,7 @@ interface StatsResponse {
   monthlyAi: Array<{ month: string; activeMembers: number; tokens: number }>;
 }
 
-const SITE_LABEL: Record<'wp' | 'app', string> = { wp: 'WordPress', app: 'App' };
+const SITE_LABEL: Record<Site, string> = { wp: 'WordPress', app: 'App 網頁', android: 'Android App' };
 const DEVICE_LABEL: Record<string, string> = { mobile: '手機', tablet: '平板', desktop: '桌機' };
 
 function utcDay(date = new Date()) {
@@ -163,18 +170,22 @@ function groupTrend(daily: DailyRow[], granularity: Granularity): TrendRow[] {
     const month = row.day.slice(0, 7);
     const acc = months.get(month) || {
       label: month, day: month,
-      wp: { views: 0, visitors: 0 }, app: { views: 0, visitors: 0 },
+      wp: { views: 0, visitors: 0 }, app: { views: 0, visitors: 0 }, android: { views: 0, visitors: 0 },
       signups: row.signups === null ? null : 0,
       aiRequests: 0, aiUsers: 0, aiTokens: 0, aiGuestTokens: 0,
+      androidAiRequests: 0, androidAiUsers: 0, androidAiTokens: 0,
     };
-    acc.wp.views += row.wp.views;
-    acc.wp.visitors += row.wp.visitors;
-    acc.app.views += row.app.views;
-    acc.app.visitors += row.app.visitors;
+    for (const key of ['wp', 'app', 'android'] as const) {
+      acc[key].views += row[key].views;
+      acc[key].visitors += row[key].visitors;
+    }
     if (acc.signups !== null && row.signups !== null) acc.signups += row.signups;
     acc.aiRequests += row.aiRequests;
     acc.aiUsers += row.aiUsers;
     acc.aiTokens += row.aiTokens;
+    acc.androidAiRequests += row.androidAiRequests;
+    acc.androidAiUsers += row.androidAiUsers;
+    acc.androidAiTokens += row.androidAiTokens;
     acc.aiGuestTokens += row.aiGuestTokens;
     months.set(month, acc);
   }
@@ -185,7 +196,7 @@ function groupTrend(daily: DailyRow[], granularity: Granularity): TrendRow[] {
 function TrendChart({ rows, site }: { rows: TrendRow[]; site: SiteFilter }) {
   const [hover, setHover] = useState<number | null>(null);
   const values = rows.map((row) =>
-    site === 'wp' ? row.wp.views : site === 'app' ? row.app.views : row.wp.views + row.app.views
+    site === 'all' ? row.wp.views + row.app.views + row.android.views : row[site].views
   );
   const max = Math.max(1, ...values);
   // 約 4 格、刻度落在 1/2/5 的整數倍
@@ -249,8 +260,13 @@ function TrendChart({ rows, site }: { rows: TrendRow[]; site: SiteFilter }) {
           style={{ left: `${((pad.left + (hover! + 0.5) * slot) / width) * 100}%` }}
         >
           <strong>{hovered.label}</strong>
-          {site !== 'app' && <div>WordPress：{fmt(hovered.wp.views)} 次瀏覽・{fmt(hovered.wp.visitors)} 訪客</div>}
-          {site !== 'wp' && <div>App：{fmt(hovered.app.views)} 次瀏覽・{fmt(hovered.app.visitors)} 訪客</div>}
+          {(['wp', 'app', 'android'] as const)
+            .filter((key) => site === 'all' || site === key)
+            .map((key) => (
+              <div key={key}>
+                {SITE_LABEL[key]}：{fmt(hovered[key].views)} 次瀏覽・{fmt(hovered[key].visitors)} 訪客
+              </div>
+            ))}
           {hovered.signups !== null && <div>新註冊：{fmt(hovered.signups)}</div>}
         </div>
       )}
@@ -345,8 +361,9 @@ export default function SiteAnalyticsPage() {
     return (data?.pages || []).filter((row) => !q || row.key.toLowerCase().includes(q));
   }, [data, pageFilter]);
   const resetKey = `${data?.from}|${data?.to}|${site}`;
-  const showWp = site !== 'app';
-  const showApp = site !== 'wp';
+  const showWp = site === 'all' || site === 'wp';
+  const showApp = site === 'all' || site === 'app';
+  const showAndroid = site === 'all' || site === 'android';
   const hasAnyVisits = !!data && data.totals.views > 0;
 
   return (
@@ -358,9 +375,10 @@ export default function SiteAnalyticsPage() {
         <label className={styles.field}>
           <span>網站</span>
           <select value={site} onChange={(e) => setSite(e.target.value as SiteFilter)}>
-            <option value="all">全部（WordPress＋App）</option>
+            <option value="all">全部（WordPress＋App 網頁＋Android）</option>
             <option value="wp">WordPress 網站</option>
-            <option value="app">App 頁面</option>
+            <option value="app">App 網頁</option>
+            <option value="android">Android App</option>
           </select>
         </label>
         <label className={styles.field}>
@@ -393,7 +411,8 @@ export default function SiteAnalyticsPage() {
 
       <p className={styles.note}>
         日期以 UTC 計。訪客數為「每日不重複訪客」的加總（為了隱私，不同日期無法辨認同一人）。
-        App 頁面多半嵌在 WordPress 頁內，選「全部」時同一次瀏覽會在兩邊各算一次。
+        App 網頁多半嵌在 WordPress 頁內，選「全部」時同一次瀏覽會在兩邊各算一次。
+        Android App 以畫面切換計算瀏覽，訪客以每支手機計（2026-12 起、需安裝新版 App）。
         管理員、編輯與機器人不計入。
         {lastRefresh && <> 最後更新：{lastRefresh.toLocaleString('zh-TW')}</>}
       </p>
@@ -416,7 +435,9 @@ export default function SiteAnalyticsPage() {
               <div className={styles.cardLabel}>瀏覽量</div>
               <div className={styles.cardValue}>{fmt(data.totals.views)}</div>
               {site === 'all' && (
-                <div className={styles.cardSub}>WordPress {fmt(data.totals.wpViews)}・App {fmt(data.totals.appViews)}</div>
+                <div className={styles.cardSub}>
+                  WordPress {fmt(data.totals.wpViews)}・App 網頁 {fmt(data.totals.appViews)}・Android {fmt(data.totals.androidViews)}
+                </div>
               )}
             </div>
             <div className={styles.card}>
@@ -434,7 +455,10 @@ export default function SiteAnalyticsPage() {
             <div className={styles.card}>
               <div className={styles.cardLabel}>AI 呼叫</div>
               <div className={styles.cardValue}>{fmt(data.totals.aiRequests)}</div>
-              <div className={styles.cardSub}>使用 {credits(data.totals.aiTokens)} 點・{fmt(data.totals.aiUsers)} 人次</div>
+              <div className={styles.cardSub}>
+                使用 {credits(data.totals.aiTokens)} 點・{fmt(data.totals.aiUsers)} 人次
+                {showAndroid && <>（Android {fmt(data.totals.androidAiRequests)} 次）</>}
+              </div>
             </div>
           </div>
 
@@ -457,10 +481,13 @@ export default function SiteAnalyticsPage() {
                   <th>{granularity === 'day' ? '日期' : '月份'}</th>
                   {showWp && <th className={styles.num}>WordPress 瀏覽</th>}
                   {showWp && <th className={styles.num}>WordPress 訪客</th>}
-                  {showApp && <th className={styles.num}>App 瀏覽</th>}
-                  {showApp && <th className={styles.num}>App 訪客</th>}
+                  {showApp && <th className={styles.num}>App 網頁瀏覽</th>}
+                  {showApp && <th className={styles.num}>App 網頁訪客</th>}
+                  {showAndroid && <th className={styles.num}>Android 瀏覽</th>}
+                  {showAndroid && <th className={styles.num}>Android 訪客</th>}
                   <th className={styles.num}>新註冊</th>
                   <th className={styles.num}>AI 呼叫</th>
+                  {showAndroid && <th className={styles.num} title="AI 呼叫中來自 Android App 的次數">Android AI 呼叫</th>}
                   <th className={styles.num}>AI 使用者</th>
                   <th className={styles.num}>AI 點數</th>
                   <th className={styles.num} title="訪客試用的 AI 點數（全站訪客預算紀錄，含本功能上線前的歷史）">訪客試用點數</th>
@@ -473,8 +500,11 @@ export default function SiteAnalyticsPage() {
                   {showWp && <td className={styles.num}>{fmt(row.wp.visitors)}</td>}
                   {showApp && <td className={styles.num}>{fmt(row.app.views)}</td>}
                   {showApp && <td className={styles.num}>{fmt(row.app.visitors)}</td>}
+                  {showAndroid && <td className={styles.num}>{fmt(row.android.views)}</td>}
+                  {showAndroid && <td className={styles.num}>{fmt(row.android.visitors)}</td>}
                   <td className={styles.num}>{row.signups === null ? '—' : fmt(row.signups)}</td>
                   <td className={styles.num}>{fmt(row.aiRequests)}</td>
+                  {showAndroid && <td className={styles.num}>{fmt(row.androidAiRequests)}</td>}
                   <td className={styles.num}>{fmt(row.aiUsers)}</td>
                   <td className={styles.num}>{credits(row.aiTokens)}</td>
                   <td className={styles.num}>{credits(row.aiGuestTokens)}</td>
