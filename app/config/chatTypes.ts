@@ -104,8 +104,8 @@ export const CHAT_TYPE_CONFIGS: Record<ChatType, ChatTypeConfig> = {
   },
   'east-christ-home': {
     type: 'east-christ-home',
-    title: '東基家',
-    description: '東基家牧者助手',
+    title: '基督徒之家',
+    description: '基督徒之家牧者助手',
     assistantId: ASSISTANT_IDS.EAST_CHRIST_HOME,
     vectorStoreId: VECTOR_STORE_IDS.EAST_CHRIST_HOME
   },
@@ -202,8 +202,8 @@ export const CHAT_CONFIGS: Record<ChatType, ChatConfig> = {
     description: '愛加倍教會牧者助手'
   },
   'east-christ-home': {
-    title: '東基家',
-    description: '東基家牧者助手'
+    title: '基督徒之家',
+    description: '基督徒之家牧者助手'
   },
   'cfsc-church': {
     title: 'CFSC Church',

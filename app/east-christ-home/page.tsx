@@ -351,7 +351,7 @@ function EastChristHomeContent() {
         <>
           <div className={`${chatStyles.floatingPanel}${chatOpen ? ' ' + chatStyles.panelOpen : ''}`}>
             <div className={chatStyles.panelHeader}>
-              <span className={chatStyles.panelTitle}>東方基督之家 AI 助手</span>
+              <span className={chatStyles.panelTitle}>基督徒之家 AI 助手</span>
               <button className={chatStyles.panelClose} onClick={() => setChatOpen(false)}>✕</button>
             </div>
             <div className={chatStyles.chatWrapper}>

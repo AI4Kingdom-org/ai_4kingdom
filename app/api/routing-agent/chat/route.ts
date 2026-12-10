@@ -46,7 +46,7 @@ const PAGE_MAP: Record<IntentCategory, PageInfo> = {
   aishu_children_sundayschool: { title: '愛修基督教會ai儿童主日学',  primary_url: 'https://ai4kingdom.org/agape-church-kids-sunday-school/', description: '兒童主日學與 AI 輔助學習資源。' },
   hbu_ai_showcase:             { title: 'HBU 學生 AI 作品展示',      primary_url: 'https://ai4kingdom.org/hbu-student-ai-showcase/',      description: '學生 AI 專案與成果展示。' },
   sunday_teaching_aishu:       { title: '主日教導－愛修基督教會',     primary_url: 'https://ai4kingdom.org/agape-church/',   description: '愛修教會主日信息與相關資源。' },
-  sunday_teaching_eastla:      { title: '主日教導－東區基督之家',     primary_url: 'https://ai4kingdom.org/east-christ-home/',   description: '東區基督之家主日教導資源。' },
+  sunday_teaching_eastla:      { title: '主日教導－基督徒之家',     primary_url: 'https://ai4kingdom.org/east-christ-home/',   description: '基督徒之家主日教導資源。' },
   sunday_teaching_pastor_zhu:  { title: '主日教導－祝健牧師',         primary_url: 'https://ai4kingdom.org/jian-zhu/',       description: '祝健牧師的主日教導與信息整理。' },
   children_ai_tool:            { title: '儿童主日学 AI 工具教学',     primary_url: 'https://ai4kingdom.org/elementor-647/?playlist=4934436&video=c28e94e', description: '專為儿童主日学老師設計的 AI 工具教學影片，示範如何實際應用在課堂與教學活動中。' },
   other:                       { title: 'AI4Kingdom',                primary_url: 'https://ai4kingdom.org/',                       description: '請告訴我你想找什麼內容，我可以帶你前往。' },
@@ -103,7 +103,7 @@ const CLARIFY_AND_SUGGEST_PROMPT = `你是 AI4Kingdom 的網站導覽助理，�
 
 當使用者的問題不夠明確，請溫和詢問他們想找哪個主題，並提供 3 個可引導的方向：
 - 關於我們 / AI4Kingdom 是什麼
-- 主日教導（愛修、東區、祝健牧師）
+- 主日教導（愛修、基督徒之家、祝健牧師）
 - 奉獻 / 支持事工
 
 語氣自然、溫柔、有屬靈陪伴感。用繁體中文或英文回覆（跟隨使用者語言）。`;
