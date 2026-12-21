@@ -15,7 +15,7 @@ type TabId = 'pdf' | 'youtube' | 'audio';
 type TranscriptionState =
   | { status: 'idle' }
   | { status: 'loading'; message: string }
-  | { status: 'done'; text: string; source: 'caption' | 'whisper'; charCount: number }
+  | { status: 'done'; text: string; source: 'caption' | 'audio'; charCount: number }
   | { status: 'uploading'; message: string }
   | { status: 'error'; message: string };
 
@@ -132,7 +132,7 @@ export default function SermonInputTabs({
   };
 
   // =========================================================================
-  // YouTube: fetch captions → fallback to audio extraction + Whisper
+  // YouTube: fetch captions → fall back to audio transcription
   // =========================================================================
   const requestYouTubeAudioTranscription = async () => {
     const payload = {
@@ -290,7 +290,7 @@ export default function SermonInputTabs({
         return;
       }
 
-      // Step 2: 字幕失敗時，自動 fallback 到音源擷取 + Whisper 轉錄
+      // Step 2: 字幕失敗時，自動改用音源擷取和語音轉錄
       console.log('[SermonInputTabs] Caption fetch failed, falling back to audio extraction...', data?.error || 'UNKNOWN');
       setYtTranscription({
         status: 'loading',
@@ -303,12 +303,12 @@ export default function SermonInputTabs({
         setYtTranscription({
           status: 'done',
           text: audioData.transcript,
-          source: audioData.source === 'youtube_transcript' ? 'caption' : 'whisper',
+          source: audioData.source === 'youtube_transcript' ? 'caption' : 'audio',
           charCount: audioData.charCount,
         });
         setEditedText(audioData.transcript);
         setActiveTranscriptTab('youtube');
-        // 扣除 Whisper 音頻轉錄 credit
+        // 扣除音頻轉錄 credit
         if (user?.user_id) {
           const estimatedPages = Math.max(1, Math.ceil((audioData.charCount || 0) / 2000));
           fetch('/api/usage/update-tokens', {
@@ -334,7 +334,7 @@ export default function SermonInputTabs({
   };
 
   // =========================================================================
-  // Audio: upload + Whisper transcription
+  // Audio: upload and transcribe
   // =========================================================================
   const handleAudioFile = async (file: File) => {
     // Validate
@@ -443,13 +443,13 @@ export default function SermonInputTabs({
       setAudioTranscription({
         status: 'done',
         text: data.transcript,
-        source: 'whisper',
+        source: 'audio',
         charCount: data.charCount,
       });
       setAudioFileName(file.name);
       setEditedText(data.transcript);
       setActiveTranscriptTab('audio');
-      // 扣除 Whisper 音頻轉錄 credit
+      // 扣除音頻轉錄 credit
       if (user?.user_id) {
         const estimatedPages = Math.max(1, Math.ceil((data.charCount || 0) / 2000));
         fetch('/api/usage/update-tokens', {
@@ -941,7 +941,7 @@ export default function SermonInputTabs({
             <h4 className={styles.reviewTitle}>
               {currentState.source === 'caption' ? '📝 字幕文字' : '📝 转录文字'}
               <span className={styles.reviewBadge}>
-                {currentState.source === 'caption' ? 'YouTube 字幕' : 'Whisper 转录'}
+                {currentState.source === 'caption' ? 'YouTube 字幕' : 'AI 音频转录'}
               </span>
             </h4>
             <span className={styles.charCount}>{editedText.length} 字</span>

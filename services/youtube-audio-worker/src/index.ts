@@ -2,7 +2,7 @@
  * YouTube Audio Worker - runs on Fly.io
  *
  * Strategy 1: youtube_transcript_api (Python) - fast, no bot detection
- * Strategy 2: yt-dlp audio download + ffmpeg + Whisper + GPT
+ * Strategy 2: yt-dlp audio download + ffmpeg + GPT-Transcribe + GPT formatting
  */
 import express from 'express';
 import { execFile } from 'child_process';
@@ -179,7 +179,7 @@ function isValidTrimTime(v: unknown): boolean {
   return v === undefined || v === null || v === '' || (typeof v === 'string' && TRIM_TIME_RE.test(v.trim()));
 }
 
-/** Uploaded file extension, used in a temp file name and as a Whisper hint. */
+/** Uploaded file extension, used in a temp file name and in the transcription request. */
 const ALLOWED_AUDIO_EXTS = new Set(['mp3', 'm4a', 'wav', 'webm', 'ogg', 'opus', 'mp4', 'aac', 'mpeg', 'mpga', 'flac']);
 
 // Lazy OpenAI client — routes through HTTP proxy when OPENAI_HTTP_PROXY is set,
@@ -203,20 +203,20 @@ function getOpenAI(): OpenAI {
       });
       console.log('[worker] OpenAI client using HTTP proxy');
     } else {
-      _openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: globalThis.fetch });
+      // The SDK's default Node transport supports its multipart upload streams.
+      _openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
     }
   }
   return _openai;
 }
 
 // Constants
-const WHISPER_MAX_BYTES = 24 * 1024 * 1024;
-const WHISPER_MAX_DURATION_SEC = 600; // 10 min per chunk — smaller = faster upload = less ECONNRESET
+const TRANSCRIPTION_MAX_BYTES = 24_000_000; // Leave room below the 25 MB API limit.
+const TRANSCRIPTION_MAX_DURATION_SEC = 600; // 10 min per chunk — smaller = faster upload = less ECONNRESET
 const CHUNK_DURATION_SEC = 10 * 60;
 const MAX_VIDEO_DURATION_SEC = 180 * 60;
-// Parallel Whisper uploads per batch. Override with the WHISPER_CONCURRENCY env var:
-// drop to 2, or 1 (fully sequential, the old behaviour) if ECONNRESET reappears.
-const WHISPER_CONCURRENCY = Math.max(1, Number(process.env.WHISPER_CONCURRENCY) || 3);
+// Existing deployments use WHISPER_CONCURRENCY to cap simultaneous uploads.
+const TRANSCRIPTION_CONCURRENCY = Math.max(1, Number(process.env.WHISPER_CONCURRENCY) || 3);
 const COOKIES_PATH = join(os.tmpdir(), 'yt-cookies.txt');
 
 // Write YouTube cookies from env var (base64 encoded to avoid multiline issues)
@@ -456,24 +456,13 @@ async function splitAudio(
   return files.filter((f) => /^chunk_\d+\.mp3$/.test(f)).sort().map((f) => join(outputDir, f));
 }
 
-function isTransientWhisperError(err: any): boolean {
+function isTransientTranscriptionError(err: any): boolean {
   return err?.code === 'ECONNRESET'
     || err?.cause?.code === 'ECONNRESET'
     || err?.message?.includes('Connection error')
     || err?.message?.includes('ECONNRESET')
     || err?.status === 429
     || (err?.status !== undefined && err.status >= 500);
-}
-
-async function callWhisper(
-  buf: Buffer, ext: string, mimeType: string, model: 'gpt-4o-transcribe' | 'whisper-1',
-): Promise<string> {
-  const whisperFile = new File([buf], `audio.${ext}`, { type: mimeType });
-  const result = await getOpenAI().audio.transcriptions.create(
-    { file: whisperFile, model, response_format: 'text' },
-    { timeout: 300_000 }, // 5-minute timeout per chunk
-  );
-  return typeof result === 'string' ? result : (result as any).text || String(result);
 }
 
 async function transcribeFile(filePath: string, ext: string): Promise<string> {
@@ -484,67 +473,37 @@ async function transcribeFile(filePath: string, ext: string): Promise<string> {
   };
   const mimeType = mimeMap[ext] || 'audio/mp4';
   const buf = await readFile(filePath);
+  const file = new File([buf], `audio.${ext}`, { type: mimeType });
+  const retryDelays = [5_000, 15_000, 30_000];
 
-  // gpt-4o-transcribe as primary; fall back to whisper-1 after 3 retries.
-  // Delays: 5s/15s/30s for gpt-4o retries, then 10s/20s for whisper-1 retries.
-  // Total worst-case delay ~80s — fits within the 160s Amplify proxy window even for multi-chunk videos.
-  const GPT_DELAYS = [5_000, 15_000, 30_000];
-  const W1_DELAYS  = [10_000, 20_000];
-  let lastErr: any;
-
-  // gpt-4o-transcribe attempts
-  for (let attempt = 0; attempt <= GPT_DELAYS.length; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     try {
-      const text = await callWhisper(buf, ext, mimeType, 'gpt-4o-transcribe');
-      if (attempt > 0) console.log(`[worker] Whisper succeeded on attempt ${attempt + 1} (gpt-4o-transcribe)`);
+      const { text } = await getOpenAI().audio.transcriptions.create(
+        { file, model: 'gpt-transcribe' },
+        // Each retry below builds a fresh multipart stream from the file.
+        { timeout: 300_000, maxRetries: 0 },
+      );
       return text;
-    } catch (err: any) {
-      lastErr = err;
-      if (attempt < GPT_DELAYS.length && isTransientWhisperError(err)) {
-        const delay = GPT_DELAYS[attempt];
-        console.log(`[worker] Whisper attempt ${attempt + 1} failed (${err?.message?.slice(0, 60)}), retrying in ${delay / 1000}s...`);
-        await new Promise((r) => setTimeout(r, delay));
-      } else if (attempt < GPT_DELAYS.length) {
-        throw err; // non-transient, fail fast
-      }
+    } catch (err) {
+      const delay = retryDelays[attempt];
+      if (delay === undefined || !isTransientTranscriptionError(err)) throw err;
+      console.warn('[worker] Transcription failed, retrying in', delay / 1000, 'seconds.');
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
-
-  // whisper-1 fallback with its own retries
-  console.log('[worker] gpt-4o-transcribe failed, falling back to whisper-1...');
-  for (let attempt = 0; attempt <= W1_DELAYS.length; attempt++) {
-    try {
-      const text = await callWhisper(buf, ext, mimeType, 'whisper-1');
-      if (attempt > 0) console.log(`[worker] whisper-1 succeeded on attempt ${attempt + 1}`);
-      return text;
-    } catch (err: any) {
-      lastErr = err;
-      if (attempt < W1_DELAYS.length && isTransientWhisperError(err)) {
-        const delay = W1_DELAYS[attempt];
-        console.log(`[worker] whisper-1 attempt ${attempt + 1} failed (${err?.message?.slice(0, 60)}), retrying in ${delay / 1000}s...`);
-        await new Promise((r) => setTimeout(r, delay));
-      } else if (attempt < W1_DELAYS.length) {
-        throw err;
-      }
-    }
-  }
-  throw lastErr;
 }
 
-// Whisper transcription with bounded concurrency.
-// Each batch runs in parallel; WHISPER_CONCURRENCY caps simultaneous uploads so we
-// don't retrigger the ECONNRESET that unbounded parallelism caused. Lower it via the
-// WHISPER_CONCURRENCY env var (2, or 1 for fully sequential) if ECONNRESET reappears.
+// Keep uploads in bounded batches to reduce connection resets.
 async function transcribeChunksParallel(
   chunks: string[], defaultExt: string,
 ): Promise<string[]> {
   const parts: string[] = [];
-  for (let i = 0; i < chunks.length; i += WHISPER_CONCURRENCY) {
-    const batch = chunks.slice(i, i + WHISPER_CONCURRENCY)
-      .filter((c) => statSync(c).size <= WHISPER_MAX_BYTES);
+  for (let i = 0; i < chunks.length; i += TRANSCRIPTION_CONCURRENCY) {
+    const batch = chunks.slice(i, i + TRANSCRIPTION_CONCURRENCY)
+      .filter((c) => statSync(c).size <= TRANSCRIPTION_MAX_BYTES);
     if (!batch.length) continue;
     const from = i + 1;
-    const to = Math.min(i + WHISPER_CONCURRENCY, chunks.length);
+    const to = Math.min(i + TRANSCRIPTION_CONCURRENCY, chunks.length);
     console.log(`[worker] Transcribing chunks ${from}–${to}/${chunks.length} (${batch.length} in parallel)...`);
     const startedAt = Date.now();
 
@@ -659,7 +618,7 @@ function extractVideoId(url: string): string | null {
 // Main API endpoint
 // ── 音頻檔案直接上傳轉錄端點（繞過 Amplify 10MB 限制）──────────────
 // 前端直接 POST binary 到此端點，X-Filename header 傳檔名
-// 支援最大 250MB，自動 ffmpeg 分片後逐片 Whisper 轉錄
+// 支援最大 250MB，自動 ffmpeg 分片後逐片轉錄
 app.post('/api/audio-transcribe',
   uploadAuthMiddleware,
   express.raw({ type: '*/*', limit: '250mb' }),
@@ -669,7 +628,7 @@ app.post('/api/audio-transcribe',
     let fileName = rawFileName;
     try { fileName = decodeURIComponent(rawFileName); } catch { /* already plain ASCII */ }
     // The extension names a temp file on disk, so only known audio/video extensions get
-    // through; anything else is stored as .mp3 and ffmpeg/Whisper sniff the real format.
+    // through; anything else is stored as .mp3 and the audio tools detect the format.
     const claimedExt = (fileName.split('.').pop() || '').toLowerCase();
     const ext = ALLOWED_AUDIO_EXTS.has(claimedExt) ? claimedExt : 'mp3';
     const skipFormat = req.query.format === 'false';
@@ -686,7 +645,7 @@ app.post('/api/audio-transcribe',
       let transcript = '';
       const ffmpegForDur = await ensureFfmpeg().catch(() => null);
       const durSec = ffmpegForDur ? await getAudioDuration(ffmpegForDur, audioPath) : 0;
-      if (fileSizeBytes <= WHISPER_MAX_BYTES && durSec <= WHISPER_MAX_DURATION_SEC) {
+      if (fileSizeBytes <= TRANSCRIPTION_MAX_BYTES && durSec <= TRANSCRIPTION_MAX_DURATION_SEC) {
         console.log('[worker] Transcribing directly...');
         transcript = await transcribeFile(audioPath, ext);
       } else {
@@ -700,7 +659,7 @@ app.post('/api/audio-transcribe',
         res.status(422).json({ error: 'EMPTY_TRANSCRIPTION', message: '轉錄結果為空，請確認音頻包含語音內容。' });
         return;
       }
-      console.log(`[worker] Whisper done: ${transcript.length} chars, formatting...`);
+      console.log(`[worker] Speech recognition complete: ${transcript.length} chars, formatting...`);
       const formatted = skipFormat ? transcript.trim() : await formatTranscript(transcript.trim());
       console.log(`[worker] Done: ${formatted.length} chars`);
       res.json({ transcript: formatted, source: 'whisper', fileName, charCount: formatted.length });
@@ -826,7 +785,7 @@ const handleYouTubeAudio = async (req: express.Request, res: express.Response): 
       console.log('[worker] Time range specified — skipping transcript API, using audio path');
     }
 
-    // Strategy 2: yt-dlp + Whisper
+    // Strategy 2: yt-dlp + speech recognition
     const [ytDlp, ffmpeg] = await Promise.all([ensureYtDlp(), ensureFfmpeg()]);
     await mkdir(tmpDir, { recursive: true });
     await mkdir(chunkDir, { recursive: true });
@@ -955,10 +914,9 @@ const handleYouTubeAudio = async (req: express.Request, res: express.Response): 
     const fileMB = fileBytes / (1024 * 1024);
     console.log(`[worker] Audio: ${fileMB.toFixed(1)} MB`);
 
-    // Transcribe with Whisper
     let transcript = '';
     const durSec = await getAudioDuration(ffmpeg, audioPath);
-    const needsChunking = fileBytes > WHISPER_MAX_BYTES || durSec > WHISPER_MAX_DURATION_SEC;
+    const needsChunking = fileBytes > TRANSCRIPTION_MAX_BYTES || durSec > TRANSCRIPTION_MAX_DURATION_SEC;
     if (!needsChunking) {
       console.log(`[worker] Transcribing directly (${fileMB.toFixed(1)}MB, ${Math.round(durSec / 60)}min)...`);
       transcript = await transcribeFile(audioPath, ext);
@@ -975,7 +933,7 @@ const handleYouTubeAudio = async (req: express.Request, res: express.Response): 
       return;
     }
 
-    console.log(`[worker] Whisper done: ${transcript.length} chars, formatting...`);
+    console.log(`[worker] Speech recognition complete: ${transcript.length} chars, formatting...`);
     const formatted = format ? await formatTranscript(transcript.trim()) : transcript.trim();
     console.log(`[worker] Done: ${formatted.length} chars`);
 
