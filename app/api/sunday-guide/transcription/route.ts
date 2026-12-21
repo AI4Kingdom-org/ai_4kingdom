@@ -51,7 +51,7 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB（大於此限制請走 GET 
 /**
  * POST /api/sunday-guide/transcription
  * Amplify 相容版：最大 10MB（API Gateway 限制）。
- * 10MB < 24MB Whisper 上限，因此直接送出轉錄，無需 ffmpeg 分片。
+ * 10MB 低於轉錄 API 上限，因此直接送出轉錄，無需 ffmpeg 分片。
  *
  * Body: FormData { file: File }
  * Response: { transcript: string, source: 'whisper', fileName: string, charCount: number }
@@ -91,21 +91,8 @@ export async function POST(request: Request) {
     const fileSizeMB = (file.size / (1024 * 1024)).toFixed(1);
     console.log(`[transcription] ${fileName} (${fileSizeMB}MB, ${mimeType})`);
 
-    // 直接從記憶體送 Whisper API（10MB < 24MB 限制）
-    const arrayBuffer = await file.arrayBuffer();
-    const buf = Buffer.from(arrayBuffer);
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-    const whisperFile = new File([ab], fileName, { type: mimeType });
-
-    console.log('[transcription] Sending to Whisper API...');
-    const result = await openai.audio.transcriptions.create({
-      file: whisperFile,
-      model: 'gpt-4o-transcribe',
-      response_format: 'text',
-      language: 'zh',
-    });
-
-    const transcript = typeof result === 'string' ? result : (result as any).text || String(result);
+    const transcriptionRequest = { file, model: 'gpt-transcribe', languages: ['zh'] };
+    const { text: transcript } = await openai.audio.transcriptions.create(transcriptionRequest);
 
     if (!transcript || transcript.trim().length === 0) {
       return NextResponse.json(
@@ -114,7 +101,7 @@ export async function POST(request: Request) {
       );
     }
 
-    console.log(`[transcription] Whisper done. chars: ${transcript.length} — formatting...`);
+    console.log(`[transcription] Speech recognition complete. chars: ${transcript.length} — formatting...`);
     const formatted = await formatTranscript(transcript);
     console.log(`[transcription] Formatted. chars: ${formatted.length}`);
 
@@ -128,7 +115,7 @@ export async function POST(request: Request) {
     console.error('[transcription] Error:', error);
     if (error?.status === 413 || error?.message?.includes('Maximum content size')) {
       return NextResponse.json(
-        { error: 'FILE_TOO_LARGE', message: '文件超出 Whisper API 大小限制，请使用较小的文件。' },
+        { error: 'FILE_TOO_LARGE', message: '文件超出转录 API 大小限制，请使用较小的文件。' },
         { status: 413 }
       );
     }
@@ -139,5 +126,5 @@ export async function POST(request: Request) {
   }
 }
 
-export const maxDuration = 300; // 5 分鐘（10MB 直傳 Whisper 綽綽有餘）
+export const maxDuration = 300; // 5 分鐘
 export const dynamic = 'force-dynamic';

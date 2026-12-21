@@ -3,9 +3,9 @@ import OpenAI from 'openai';
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 /**
- * 使用 gpt-5.6-terra（reasoning_effort: none）為 Whisper 原始轉錄文字加上標點符號、分段，提升可讀性。
+ * 使用 gpt-5.6-terra（reasoning_effort: none）為原始轉錄文字加上標點符號、分段，提升可讀性。
  *
- * @param rawText  Whisper 輸出的原始文字（無標點）
+ * @param rawText 語音轉錄 API 回傳的原始文字
  * @returns        格式化後的文字
  */
 export async function formatTranscript(rawText: string): Promise<string> {

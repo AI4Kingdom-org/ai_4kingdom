@@ -15,11 +15,10 @@ import {
   workerAuthHeaders,
 } from '../../../lib/workerAuth';
 
-// Whisper API 單次上限（保留 1MB buffer）
-const WHISPER_MAX_BYTES = 24 * 1024 * 1024; // 24 MB
-// gpt-4o-transcribe 單次音頻時長上限
-const WHISPER_MAX_DURATION_SEC = 1400; // ~23 分鐘
-// 每個分片的目標時長（秒）— 20 分鐘，安全低於 1400s 限制
+// 單次音頻傳輸保留 1 MB 餘量（轉錄 API 上限為 25 MB）。
+const TRANSCRIPTION_MAX_BYTES = 24_000_000;
+// 繼續分段處理長音頻，控制單次轉錄時間。
+const TRANSCRIPTION_MAX_DURATION_SEC = 1400;
 const CHUNK_DURATION_SEC = 20 * 60;
 // Amplify 相容：YouTube 影片最長 180 分鐘
 const MAX_VIDEO_DURATION_SEC = 180 * 60; // 10800s
@@ -188,7 +187,7 @@ async function splitAudio(
 }
 
 /**
- * 將音頻檔轉成 File 物件後送 Whisper 轉錄，回傳文字
+ * 將音頻檔轉成 File 物件後送轉錄 API，回傳文字
  */
 async function transcribeFile(filePath: string, ext: string): Promise<string> {
   const mimeMap: Record<string, string> = {
@@ -199,13 +198,11 @@ async function transcribeFile(filePath: string, ext: string): Promise<string> {
   const mimeType = mimeMap[ext] || 'audio/mp4';
   const buf = await readFile(filePath);
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-  const whisperFile = new File([ab], `audio.${ext}`, { type: mimeType });
-  const result = await openai.audio.transcriptions.create({
-    file: whisperFile,
-    model: 'gpt-4o-transcribe',
-    response_format: 'text',
+  const { text } = await openai.audio.transcriptions.create({
+    file: new File([ab], `audio.${ext}`, { type: mimeType }),
+    model: 'gpt-transcribe',
   });
-  return typeof result === 'string' ? result : (result as any).text || String(result);
+  return text;
 }
 
 // ── YouTube 代理策略 ─────────────────────────────────────────────
@@ -446,7 +443,7 @@ function extractVideoId(url: string): string | null {
 
 /**
  * POST /api/sunday-guide/youtube-audio
- * 下載 YouTube 影片音源並透過 Whisper 轉錄。支援最長約 1 小時影片：
+ * 下載 YouTube 影片音源並透過語音識別轉錄：
  * - 優先選低位元率格式（48kbps webm/opus）確保單一檔案 < 25MB
  * - 若仍超限則用 ffmpeg-static 自動分片（每 20 分鐘一片），逐片轉錄後拼接
  *
@@ -632,7 +629,7 @@ export async function POST(request: Request) {
               '請改用「手動上傳音頻」功能：\n' +
               '1. 在您的電腦或手機上下載 YouTube 影片音頻（可用 yt-dlp、瀏覽器外掛或線上轉換工具）\n' +
               '2. 點擊頁面上的「上傳音頻檔案」按鈕\n' +
-              '3. 選擇 MP3 / M4A / WebM 檔案，系統將自動使用 Whisper AI 轉錄',
+              '3. 選擇 MP3 / M4A / WebM 檔案，系統將自動轉錄音頻',
           },
           { status: 503 }
         );
@@ -683,12 +680,12 @@ export async function POST(request: Request) {
 
     let transcript = '';
 
-    // 檢查是否需要分片（檔案過大 OR 時長超過 gpt-4o-transcribe 1400s 限制）
+    // 檢查檔案大小與時長是否需要分片。
     const durationSec = ffmpegPath ? await getAudioDuration(ffmpegPath, audioFilePath) : 0;
-    const needsChunking = fileSizeBytes > WHISPER_MAX_BYTES || durationSec > WHISPER_MAX_DURATION_SEC;
+    const needsChunking = fileSizeBytes > TRANSCRIPTION_MAX_BYTES || durationSec > TRANSCRIPTION_MAX_DURATION_SEC;
 
     if (!needsChunking) {
-      // ── 情況 A：檔案夠小且時長夠短，直接送 Whisper ─────────────────────
+      // 檔案夠小且時長夠短，直接轉錄。
       console.log(`[youtube-audio] Within limits (${fileSizeMB.toFixed(1)}MB, ${Math.round(durationSec / 60)}min), transcribing directly...`);
       transcript = await transcribeFile(audioFilePath, ext);
     } else {
@@ -699,7 +696,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             error: 'FFMPEG_REQUIRED',
-            message: `音频 ${fileSizeMB.toFixed(1)}MB 超出 Whisper 限制（24MB）且無法自动分片（ffmpeg 不可用）。请选择 30 分钟以内的影片，或手动上传音频文件。`,
+            message: `音频 ${fileSizeMB.toFixed(1)}MB 需要分片，但 ffmpeg 不可用。请选择较短的影片，或手动上传音频文件。`,
           },
           { status: 413 }
         );
@@ -723,7 +720,7 @@ export async function POST(request: Request) {
         const chunkMB = chunkBytes / (1024 * 1024);
         console.log(`[youtube-audio] Chunk ${i + 1}/${chunkPaths.length} (${chunkMB.toFixed(1)}MB)...`);
 
-        if (chunkBytes > WHISPER_MAX_BYTES) {
+        if (chunkBytes > TRANSCRIPTION_MAX_BYTES) {
           console.warn(`[youtube-audio] Chunk ${i + 1} still ${chunkMB.toFixed(1)}MB, skipping.`);
           continue;
         }
@@ -744,7 +741,7 @@ export async function POST(request: Request) {
     }
 
     const final = transcript.trim();
-    console.log('[youtube-audio] Whisper done. Total chars:', final.length, '— formatting...');
+    console.log('[youtube-audio] Speech recognition complete. Total chars:', final.length, '— formatting...');
 
     const formatted = await formatTranscript(final);
     console.log('[youtube-audio] Formatted. chars:', formatted.length);
@@ -776,7 +773,7 @@ export async function POST(request: Request) {
     }
     if (error?.status === 413 || msg.includes('Maximum content size')) {
       return NextResponse.json(
-        { error: 'FILE_TOO_LARGE', message: '音频超出 Whisper API 大小限制，请选择较短的影片。' },
+        { error: 'FILE_TOO_LARGE', message: '音频超出转录 API 大小限制，请选择较短的影片。' },
         { status: 413 }
       );
     }

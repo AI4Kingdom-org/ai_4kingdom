@@ -12,7 +12,7 @@ Amplify (AWS Lambda)
 
 Fly.io VM (GCP IP，非 AWS)
   └── Express server
-        └── yt-dlp 下載 → ffmpeg 分片 → Whisper 轉錄 → GPT 格式化
+        └── yt-dlp 下載 → ffmpeg 分片 → gpt-transcribe 語音轉錄 → GPT 格式化
 ```
 
 ## 部署步驟
@@ -119,6 +119,8 @@ Response:
   "charCount": 1234
 }
 ```
+
+`source: "whisper"` 是既有客戶端使用的音頻轉錄標記，實際轉錄模型為 `gpt-transcribe`。
 
 **GET /health** — 健康檢查
 
