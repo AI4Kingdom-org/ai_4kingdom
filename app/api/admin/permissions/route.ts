@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { createDynamoDBClient } from '@/app/utils/dynamodb';
 import { PERMISSION_GROUPS, UPLOAD_PERMITTED_USERS } from '@/app/config/userPermissions';
-import { requireAdmin } from '@/app/lib/identity/admin';
+import { isAdmin, requireAdmin } from '@/app/lib/identity/admin';
+import { getRequestIdentity, isInternalRequest } from '@/app/lib/identity/server';
+
+// 回應依登入者而異，不可在建置時預先產生
+export const dynamic = 'force-dynamic';
 
 const SUNDAY_GUIDE_TABLE = process.env.NEXT_PUBLIC_SUNDAY_GUIDE_TABLE || 'SundayGuide';
 const PERMISSIONS_CONFIG_ASSISTANT_ID = '__SYSTEM_PERMISSIONS__';
@@ -59,7 +63,20 @@ async function readPermissionsFromStore() {
   };
 }
 
-export async function GET() {
+/** 完整名單只給管理員；其他人只看得到自己有沒有上傳權限（前端據此顯示上傳按鈕）。 */
+async function visibleTo(request: Request, payload: { uploadPermittedUsers: string[]; permissionGroups: PermissionGroups }) {
+  if (isInternalRequest(request)) return { ...payload, full: true };
+  const identity = getRequestIdentity(request);
+  const userId = identity?.kind === 'member' ? identity.userId : null;
+  if (userId && (await isAdmin(userId))) return { ...payload, full: true };
+  return {
+    uploadPermittedUsers: payload.uploadPermittedUsers.filter((id) => id === userId),
+    permissionGroups: { ADMINS: [], EDITORS: [], SPECIAL_USERS: [] } as PermissionGroups,
+    full: false,
+  };
+}
+
+export async function GET(request: Request) {
   try {
     const stored = await readPermissionsFromStore();
     const fallbackData = {
@@ -71,7 +88,7 @@ export async function GET() {
       },
     };
 
-    const payload = stored || fallbackData;
+    const payload = await visibleTo(request, stored || fallbackData);
     
     return NextResponse.json({
       success: true,
@@ -79,21 +96,25 @@ export async function GET() {
         uploadPermittedUsers: payload.uploadPermittedUsers,
         permissionGroups: payload.permissionGroups,
         source: stored ? 'dynamodb' : 'fallback-static',
-        updatedAt: stored?.updatedAt || null,
-        updatedBy: stored?.updatedBy || null,
+        updatedAt: (payload.full && stored?.updatedAt) || null,
+        updatedBy: (payload.full && stored?.updatedBy) || null,
       }
     });
   } catch (error) {
     console.error('獲取權限配置失敗，回退到靜態白名單:', error);
+    const payload = await visibleTo(request, {
+      uploadPermittedUsers: [...UPLOAD_PERMITTED_USERS],
+      permissionGroups: {
+        ADMINS: [...PERMISSION_GROUPS.ADMINS],
+        EDITORS: [...PERMISSION_GROUPS.EDITORS],
+        SPECIAL_USERS: [...PERMISSION_GROUPS.SPECIAL_USERS],
+      },
+    });
     return NextResponse.json({
       success: true,
       data: {
-        uploadPermittedUsers: [...UPLOAD_PERMITTED_USERS],
-        permissionGroups: {
-          ADMINS: [...PERMISSION_GROUPS.ADMINS],
-          EDITORS: [...PERMISSION_GROUPS.EDITORS],
-          SPECIAL_USERS: [...PERMISSION_GROUPS.SPECIAL_USERS],
-        },
+        uploadPermittedUsers: payload.uploadPermittedUsers,
+        permissionGroups: payload.permissionGroups,
         source: 'fallback-static',
         updatedAt: null,
         updatedBy: null,

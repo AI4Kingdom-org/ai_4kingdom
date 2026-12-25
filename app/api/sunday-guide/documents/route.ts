@@ -4,8 +4,12 @@ import { createDynamoDBClient } from '../../../utils/dynamodb';
 import { PutCommand, ScanCommand, DeleteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ASSISTANT_IDS, findUnitByAssistantId, getSundayGuideUnitConfig } from '@/app/config/constants';
 import { getUnitAllowedUploaders } from '@/app/utils/getUnitAllowedUploaders';
-import { internalRequestHeaders, requireMember } from '@/app/lib/identity/server';
+import { getRequestIdentity, internalRequestHeaders, isInternalRequest, requireMember } from '@/app/lib/identity/server';
+import { isAdmin } from '@/app/lib/identity/admin';
 import { requireUploader } from '@/app/lib/identity/uploadPermission';
+
+// 回應依登入者而異，不可在建置時預先產生
+export const dynamic = 'force-dynamic';
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY
@@ -108,7 +112,6 @@ export async function GET(request: Request) {
     console.log('[DEBUG] 查詢結果:', {
       pageCount: scanPages,
       itemCount: recordsRaw.length,
-      firstItem: recordsRaw.length > 0 ? JSON.stringify(recordsRaw[0]).substring(0, 200) : '無記錄',
       truncated: !!lastEvaluatedKey
     });
 
@@ -119,15 +122,24 @@ export async function GET(request: Request) {
       });
     }
 
+    // 講章列表是公開的，但上傳者 ID 與文件庫 ID 只給管理員；會員只看得到自己的 ID（前端用來顯示刪除鈕）
+    const identity = getRequestIdentity(request);
+    const memberId = identity?.kind === 'member' ? identity.userId : null;
+    const seesAll = isInternalRequest(request) || (!!memberId && (await isAdmin(memberId)));
+    const visibleUserId = (item: any) => {
+      const owner = item.userId || item.UserId || '-';
+      return seesAll || String(owner) === memberId ? owner : '-';
+    };
+
     let records = recordsRaw.map(item => ({
       assistantId: item.assistantId,
-      vectorStoreId: item.vectorStoreId,
+      ...(seesAll ? { vectorStoreId: item.vectorStoreId } : {}),
       fileId: item.fileId,
       fileName: item.fileName || '未命名文件',
       sermonTitle: item.sermonTitle || null,
       createdAt: item.Timestamp,
       updatedAt: item.updatedAt || item.Timestamp,
-      userId: item.userId || item.UserId || '-',
+      userId: visibleUserId(item),
       unitId: item.unitId || findUnitByAssistantId(item.assistantId),
       summary: item.summary ? '已生成' : '未生成',
       fullText: item.fullText ? '已生成' : '未生成',
@@ -174,7 +186,7 @@ export async function GET(request: Request) {
     console.error('獲取文件記錄錯誤:', error);
     return NextResponse.json({
       success: false,
-      error: error instanceof Error ? error.message : '未知錯誤'
+      error: '獲取文件記錄失敗'
     }, { status: 500 });
   }
 }
@@ -189,10 +201,6 @@ export async function POST(request: Request) {
     });
 
     // 尝试获取原始请求体
-    const clone = request.clone();
-    const rawText = await clone.text();
-    console.log('原始请求体预览:', rawText.substring(0, 500) + '...');
-
     const formData = await request.formData();
     
     // 详细检查 FormData 内容
@@ -211,8 +219,14 @@ export async function POST(request: Request) {
     const assistantId = formData.get('assistantId') as string;
     const unitId = (formData.get('unitId') as string) || undefined; // 上傳時帶入的單位
 
+    // 助手必須屬於該單位，否則可用一般身分把檔案掛到別的教會名下
+    const targetUnit = unitId || findUnitByAssistantId(assistantId);
+    if (getSundayGuideUnitConfig(targetUnit).assistantId !== assistantId) {
+      return NextResponse.json({ error: '助手與單位不符' }, { status: 400 });
+    }
+
     // 上傳者以簽章身分為準，並須具備該單位的上傳權限
-    const auth = await requireUploader(request, unitId);
+    const auth = await requireUploader(request, targetUnit);
     if ('response' in auth) return auth.response;
     const userId = auth.identity.userId;
     const parsedUserId = userId;
@@ -234,8 +248,7 @@ export async function POST(request: Request) {
         接收到的数据: {
           文件: file ? '存在' : '不存在',
           助手ID: assistantId || '不存在',
-          所有字段: Array.from(formData.keys()),
-          请求头: request.headers
+          所有字段: Array.from(formData.keys())
         }
       });
       
@@ -373,7 +386,7 @@ export async function POST(request: Request) {
     
     console.error('[FATAL] 文件上傳處理失敗:', errorResponse);
     
-    return NextResponse.json(errorResponse, { status: 500 });
+    return NextResponse.json({ success: false, error: '文件上傳處理失敗' }, { status: 500 });
   }
 }
 

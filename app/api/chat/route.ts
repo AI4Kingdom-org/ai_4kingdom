@@ -6,10 +6,10 @@ import { checkCredits, recordUsage } from '../../lib/credits';
 import { createDynamoDBClient } from '../../utils/dynamodb';
 import { getOpenAI } from '../../lib/openai/client';
 import { resolveAssistantProfile, AssistantNotFoundError } from '../../lib/openai/profiles';
-import { ensureConversation, isConversationId } from '../../lib/openai/conversation';
+import { ConversationAccessError, ensureConversation } from '../../lib/openai/conversation';
 import { toTokenUsage, extractResponseText } from '../../lib/openai/responses';
 import { acquireConversationLock, releaseConversationLock } from '../../lib/openai/conversationLock';
-import { getSundayGuideUnitConfig, findUnitByAssistantId } from '../../config/constants';
+import { getSundayGuideUnitConfig, findUnitByAssistantId, VECTOR_STORE_IDS } from '../../config/constants';
 
 // Ensure dynamic behavior on Amplify/Next.js App Router
 export const dynamic = 'force-dynamic';
@@ -169,13 +169,20 @@ export async function POST(request: Request) {
     // 如為 agape 強制覆寫 vectorStoreId 為專用向量庫（若存在）
     if (isAgapeUnit) {
       try {
-        const { VECTOR_STORE_IDS } = await import('../../config/constants');
         if (VECTOR_STORE_IDS.AGAPE_CHURCH) {
           config.vectorStoreId = VECTOR_STORE_IDS.AGAPE_CHURCH;
         }
       } catch (e) {
         console.warn('[WARN] 無法載入 VECTOR_STORE_IDS 以覆寫 Agape 向量庫', e);
       }
+    }
+
+    // 只能檢索本站自己的共用文件庫；其他 ID（例如單次上傳時建立的庫）一律拒絕
+    if (config.vectorStoreId && !Object.values(VECTOR_STORE_IDS).includes(config.vectorStoreId)) {
+      return NextResponse.json({ error: '文件庫無效' }, {
+        status: 400,
+        headers: setCORSHeaders(request.headers.get('origin'))
+      });
     }
 
     // 解析 assistant 對應的 model/instructions（沿用舊行為：無效 assistantId 直接回 400）
@@ -199,17 +206,8 @@ export async function POST(request: Request) {
     }
 
     // 取得或建立 conversation；舊 thread_ ID 會被懶遷移為 conversation
-    let existingId: string | undefined = threadId;
-    if (isConversationId(threadId)) {
-      // 與舊行為一致：先驗證仍存在，失敗則建立新的
-      try {
-        await openai.conversations.retrieve(threadId);
-      } catch (error) {
-        console.warn('[WARN] 取得現有 conversation 失敗，將建立新的:', error);
-        existingId = undefined;
-      }
-    }
-    const { conversationId, migrated } = await ensureConversation(openai, existingId, {
+    // 只能接續自己的對話，不是本人的會丟 ConversationAccessError
+    const { conversationId, migrated } = await ensureConversation(openai, threadId, {
       userId,
       type: config.type,
       assistantId: config.assistantId,
@@ -460,6 +458,12 @@ export async function POST(request: Request) {
     if (lockedConversationId) {
       await releaseConversationLock(lockedConversationId);
     }
+    if (error instanceof ConversationAccessError) {
+      return NextResponse.json({ error: '找不到這段對話，請開始新的對話' }, {
+        status: 404,
+        headers: setCORSHeaders(request.headers.get('origin'))
+      });
+    }
     console.error('[ERROR] 聊天API错误:', {
       error,
       type: error instanceof Error ? error.name : typeof error,
@@ -472,8 +476,7 @@ export async function POST(request: Request) {
     const headers = setCORSHeaders(origin);
 
     return NextResponse.json({
-      error: error instanceof Error ? error.message : '未知错误',
-      details: error instanceof Error ? error.stack : undefined
+      error: '聊天請求失敗，請稍後再試'
     }, {
       status: 500,
       headers

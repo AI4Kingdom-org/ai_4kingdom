@@ -4,7 +4,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { useState, useEffect, useRef } from 'react';
 import styles from './Chat.module.css';
 import ConversationList from '../components/ConversationList';
-import OpenAI from 'openai';
 import { CHAT_TYPES, ChatType } from '../config/chatTypes';
 import { useChat } from '../contexts/ChatContext';
 
@@ -31,11 +30,6 @@ const WEEKLY_LIMITS: UsageLimit = {
     pro: 100,
     ultimate: Infinity
 };
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-  dangerouslyAllowBrowser: true
-});
 
 interface ChatProps {
   type: ChatType;
