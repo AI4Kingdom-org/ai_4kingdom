@@ -1,9 +1,34 @@
 import { NextResponse } from 'next/server';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { createDynamoDBClient } from '@/app/utils/dynamodb';
 import { runProcessDocument } from '@/app/lib/sunday-guide/processDocument';
 import { isInternalRequest } from '@/app/lib/identity/server';
-import { requireUploader } from '@/app/lib/identity/uploadPermission';
+import { canManageUpload, requireUploadTarget } from '@/app/lib/identity/uploadPermission';
 
 export const maxDuration = 300;
+
+/** 找出上傳時寫入的記錄（最新一筆）。剛上傳就會呼叫，故用強一致讀取。 */
+async function findUpload(assistantId: string, vectorStoreId: string, fileName: string, fileId?: string) {
+  const client = await createDynamoDBClient();
+  let lastKey: Record<string, any> | undefined;
+  do {
+    const result = await client.send(new QueryCommand({
+      TableName: process.env.NEXT_PUBLIC_SUNDAY_GUIDE_TABLE || 'SundayGuide',
+      KeyConditionExpression: 'assistantId = :aid',
+      FilterExpression: 'vectorStoreId = :vs AND fileName = :name' + (fileId ? ' AND fileId = :fid' : ''),
+      ExpressionAttributeValues: {
+        ':aid': assistantId, ':vs': vectorStoreId, ':name': fileName, ...(fileId ? { ':fid': fileId } : {}),
+      },
+      ScanIndexForward: false,
+      ConsistentRead: true,
+      ExclusiveStartKey: lastKey,
+    }));
+    const record = result.Items?.find((item) => item.fileId);
+    if (record) return record;
+    lastKey = result.LastEvaluatedKey;
+  } while (lastKey);
+  return null;
+}
 
 /**
  * 觸發講章內容生成（summary / devotional / bibleStudy）。
@@ -23,22 +48,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: '請求格式錯誤' }, { status: 400 });
   }
 
-  const { assistantId, vectorStoreId, fileName, fileId, unitId } = body || {};
-  let { userId } = body || {};
+  const { assistantId, vectorStoreId, fileName } = body || {};
+  let { userId, fileId, unitId } = body || {};
   console.log('[DEBUG] 處理文件請求:', { assistantId, vectorStoreId, fileName });
-
-  // 內部呼叫（documents 上傳後觸發）沿用其傳入的 userId；前端直接呼叫則需具備該單位上傳權限
-  if (!isInternalRequest(request)) {
-    const auth = await requireUploader(request, unitId);
-    if ('response' in auth) return auth.response;
-    userId = auth.identity.userId;
-  }
 
   if (!assistantId || !vectorStoreId || !fileName) {
     return NextResponse.json(
       { error: '缺少必要參數', details: { assistantId, vectorStoreId, fileName } },
       { status: 400 }
     );
+  }
+
+  // 內部呼叫（documents 上傳後觸發）沿用其傳入的資料；前端直接呼叫時，
+  // 目標必須屬於該單位，且只能處理已上傳、自己有權管理的檔案（避免覆寫別人的講章內容）
+  if (!isInternalRequest(request)) {
+    const auth = await requireUploadTarget(request, { unitId, assistantId, vectorStoreId });
+    if ('response' in auth) return auth.response;
+    const record = await findUpload(assistantId, vectorStoreId, fileName, fileId);
+    if (!record || !(await canManageUpload(auth.identity, auth.unitId, record))) {
+      return NextResponse.json({ error: '找不到文件' }, { status: 404 });
+    }
+    fileId = record.fileId;
+    // 未指定單位的共用版維持 undefined，與原本的處理流程一致
+    unitId = unitId || (auth.unitId === 'default' ? undefined : auth.unitId);
+    userId = auth.identity.userId;
   }
 
   const job = {

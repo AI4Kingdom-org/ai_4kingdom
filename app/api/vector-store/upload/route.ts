@@ -3,7 +3,7 @@ import OpenAI from 'openai';
 import { createDynamoDBClient } from '@/app/utils/dynamodb';
 import { PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { findUnitByAssistantId, getSundayGuideUnitConfig, VECTOR_STORE_IDS } from '@/app/config/constants';
-import { requireUploader } from '@/app/lib/identity/uploadPermission';
+import { requireUploadTarget } from '@/app/lib/identity/uploadPermission';
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY
@@ -105,7 +105,8 @@ export async function POST(request: Request) {
     const isAgape = unitId === 'agape';
 
     // 權限：須為登入會員；非 default 單位再檢查 allowedUploaders（上傳者以簽章身分為準，不採信 form 的 userId）
-    const auth = await requireUploader(request, unitId);
+    // 並確認 vectorStoreId / assistantId 屬於該單位（不可寫入別的單位的講章庫）
+    const auth = await requireUploadTarget(request, { unitId, assistantId, vectorStoreId });
     if ('response' in auth) return auth.response;
     const userId = auth.identity.userId;
     

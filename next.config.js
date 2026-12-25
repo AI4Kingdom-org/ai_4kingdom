@@ -4,12 +4,18 @@ const nextConfig = {
     // 保持原生 require，避免 Next.js bundle 後路徑失效
     serverComponentsExternalPackages: ['ffmpeg-static', 'yt-dlp-wrap'],
   },
-  env: {
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY?.trim(),
-    OPENAI_ORG_ID: process.env.OPENAI_ORG_ID?.trim(),
-  },
+  // 不要把金鑰放進 env：那會在建置時寫死進程式碼。伺服器端執行時由 .env.production 讀取。
+  poweredByHeader: false,
   async headers() {
     return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
       {
         source: '/api/:path*',
         headers: [

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createDynamoDBClient } from '../../utils/dynamodb';
-import { QueryCommand } from '@aws-sdk/client-dynamodb';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { getOpenAI } from '../../lib/openai/client';
-import { isConversationId } from '../../lib/openai/conversation';
+import { authorizeConversation, ConversationAccessError, isConversationId } from '../../lib/openai/conversation';
 import { getRequestIdentity, unauthorized } from '../../lib/identity/server';
 
 export async function GET(request: Request) {
@@ -22,18 +22,13 @@ export async function GET(request: Request) {
     }
 
     const openai = getOpenAI();
+    const { exists } = await authorizeConversation(openai, threadId, identity.id);
 
     try {
       let formattedMessages: Array<{ id: string; role: string; content: string; createdAt: number | string | null }>;
 
       if (isConversationId(threadId)) {
-        // 只能讀自己的對話：建立 conversation 時 metadata.userId 存的是身分 id
-        const conversation = await openai.conversations.retrieve(threadId);
-        const ownerId = (conversation as any).metadata?.userId;
-        if (ownerId && String(ownerId) !== identity.id) {
-          return NextResponse.json({ success: false, error: '無權讀取此對話' }, { status: 403 });
-        }
-
+        if (!exists) throw new Error("Conversation unavailable");
         // 新格式：Conversation items
         const items = await openai.conversations.items.list(threadId, { limit: 100, order: 'asc' } as any);
         formattedMessages = [];
@@ -97,19 +92,21 @@ export async function GET(request: Request) {
           IndexName: 'threadId-index',
           KeyConditionExpression: 'threadId = :threadId',
           ExpressionAttributeValues: {
-            ':threadId': { S: threadId }
+            ':threadId': threadId
           }
         });
 
         const response = await docClient.send(command);
-        console.log('[DEBUG] 从 DynamoDB 获取消息成功:', response);
 
         if (response.Items && response.Items.length > 0) {
-          const formattedMessages = response.Items.map(item => ({
-            id: item.id?.S || '',
-            role: item.role?.S || (item.isUserMessage?.BOOL ? 'user' : 'assistant'),
-            content: item.content?.S || item.Message?.S || '',
-            createdAt: item.createdAt?.S || item.Timestamp?.S || new Date().toISOString()
+          const formattedMessages = response.Items.filter(item => {
+            const owner = item.userId ?? item.UserId;
+            return owner == null || String(owner) === identity.id;
+          }).map(item => ({
+            id: item.id || '',
+            role: item.role || (item.isUserMessage ? 'user' : 'assistant'),
+            content: item.content || item.Message || '',
+            createdAt: item.createdAt || item.Timestamp || new Date().toISOString()
           }));
 
           return NextResponse.json({
@@ -124,12 +121,14 @@ export async function GET(request: Request) {
 
       return NextResponse.json({
         success: false,
-        error: '获取 OpenAI 消息失败',
-        details: error instanceof Error ? error.message : '未知错误'
+        error: '获取 OpenAI 消息失败'
       }, { status: 500 });
     }
 
   } catch (error) {
+    if (error instanceof ConversationAccessError) {
+      return NextResponse.json({ success: false, error: '找不到對話' }, { status: 404 });
+    }
     console.error('[ERROR] 获取消息记录失败:', {
       error,
       errorMessage: error instanceof Error ? error.message : '未知错误',
@@ -138,8 +137,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: false,
-      error: '获取消息记录失败',
-      details: error instanceof Error ? error.message : '未知错误'
+      error: '获取消息记录失败'
     }, { status: 500 });
   }
 }

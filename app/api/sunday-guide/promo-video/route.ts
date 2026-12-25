@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/app/lib/identity/server';
+import { checkCredits, recordUsage } from '@/app/lib/credits';
+import { TOKEN_TO_CREDIT_RATIO } from '@/app/config/plans';
+
+// 與 creative-studio/render 相同：影片不以 token 計價，每支固定扣點
+const RENDER_CREDITS = Number(process.env.CREATIVE_RENDER_CREDITS) || 30;
 
 type PromoVideoRequest = {
   summary?: string;
@@ -485,9 +490,11 @@ function enqueueMockRender(job: PromoVideoJob): void {
 }
 
 export async function POST(request: Request) {
-  // 宣傳片生成會呼叫高成本模型，僅限登入會員
+  // 宣傳片生成會呼叫高成本模型，僅限登入會員，且須還有額度
   const auth = requireMember(request);
   if ('response' in auth) return auth.response;
+  const creditError = await checkCredits(auth.identity, request);
+  if (creditError) return creditError;
 
   try {
     const body = (await request.json()) as PromoVideoRequest;
@@ -583,6 +590,11 @@ export async function POST(request: Request) {
       enqueueMockRender(job);
     }
 
+    if (job.providerJobId) {
+      const tokens = RENDER_CREDITS * TOKEN_TO_CREDIT_RATIO;
+      await recordUsage(auth.identity, { prompt_tokens: 0, completion_tokens: tokens, total_tokens: tokens, retrieval_tokens: 0 }, request);
+    }
+
     return NextResponse.json({
       success: true,
       jobId: id,
@@ -603,6 +615,9 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  const auth = requireMember(request);
+  if ('response' in auth) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const jobId = searchParams.get('jobId') || '';

@@ -4,12 +4,17 @@ import { createDynamoDBClient } from '@/app/utils/dynamodb';
 import { getUnitConfigsFromDB } from '@/app/utils/getUnitAllowedUploaders';
 import { requireAdmin } from '@/app/lib/identity/admin';
 
+// 名單可隨時由管理員修改，不可在建置時預先產生
+export const dynamic = 'force-dynamic';
+
 const TABLE = process.env.NEXT_PUBLIC_SUNDAY_GUIDE_TABLE || 'SundayGuide';
 const UNIT_CONFIG_KEY = '__SYSTEM_UNIT_CONFIGS__';
 const UNIT_CONFIG_TYPE = 'SUNDAY_GUIDE_UNIT_CONFIGS';
 
 export async function GET() {
   try {
+    // 名單刻意公開：手機 App 查詢時不帶登入身分，靠這份名單決定是否顯示上傳／刪除按鈕。
+    // 只含會員編號；實際權限由各 API 依簽章身分判斷。
     const configs = await getUnitConfigsFromDB();
     return NextResponse.json({
       success: true,

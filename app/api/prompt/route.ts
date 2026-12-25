@@ -42,15 +42,7 @@ export async function GET(request: Request) {
     
     return NextResponse.json(
       { 
-        error: '获取Prompt失败',
-        details: error instanceof Error ? error.message : '未知错误',
-        type: error instanceof Error ? error.name : typeof error,
-        envCheck: {
-          hasRegion: !!process.env.NEXT_PUBLIC_AWS_REGION || !!process.env.NEXT_PUBLIC_REGION,
-          hasAccessKey: !!process.env.NEXT_PUBLIC_ACCESS_KEY_ID,
-          hasSecretKey: !!process.env.NEXT_PUBLIC_SECRET_ACCESS_KEY,
-          availableEnvVars: Object.keys(process.env).filter(key => key.startsWith('NEXT_PUBLIC_'))
-        }
+        error: '获取Prompt失败'
       },
       { status: 500 }
     );

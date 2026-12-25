@@ -29,6 +29,11 @@ function convertToSimplified(text: string): string {
   }
 }
 
+// 內容來自上傳文件與 AI 生成，放進 HTML 前必須跳脫
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 // 定義主日信息導航 PDF 下載的 API 路由
 export async function GET(
   request: Request,
@@ -160,7 +165,7 @@ export async function GET(
       <body>
         <h1>${simplifiedTitle}</h1>
         <div class="date">生成日期: ${today.toLocaleDateString('zh-CN')}</div>
-        <div class="content">${simplifiedContent}</div>
+        <div class="content">${escapeHtml(simplifiedContent)}</div>
       </body>
       </html>
     `;
@@ -311,21 +316,21 @@ function createCompleteHTML(allContent: { summary: string; devotional: string; b
       ${summarySimplified ? `
       <div class="section">
         <h2>一、讲道总结</h2>
-        <div class="content">${summarySimplified}</div>
+        <div class="content">${escapeHtml(summarySimplified)}</div>
       </div>
       ` : ''}
       
       ${devotionalSimplified ? `
       <div class="section">
         <h2>二、每日灵修</h2>
-        <div class="content">${devotionalSimplified}</div>
+        <div class="content">${escapeHtml(devotionalSimplified)}</div>
       </div>
       ` : ''}
       
       ${bibleSimplified ? `
       <div class="section">
         <h2>三、查经指引</h2>
-        <div class="content">${bibleSimplified}</div>
+        <div class="content">${escapeHtml(bibleSimplified)}</div>
       </div>
       ` : ''}
     </body>

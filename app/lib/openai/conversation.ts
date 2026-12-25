@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, UpdateCommand, type QueryCommandOutput } from '@aws-sdk/lib-dynamodb';
 import { createDynamoDBClient } from '@/app/utils/dynamodb';
 
 const CHAT_HISTORY_TABLE = process.env.NEXT_PUBLIC_DYNAMODB_TABLE_NAME || 'ChatHistory';
@@ -11,12 +11,53 @@ const MIGRATION_PARTITION = '__thread_migration__';
 const ITEMS_BATCH_SIZE = 20;
 const MIGRATION_SEED_LIMIT = 200; // 單次遷移搬移的訊息數上限，避免極端長對話拖慢使用者當下這次請求
 
+export class ConversationAccessError extends Error {}
+
 export function isConversationId(id?: string | null): id is string {
-  return !!id && id.startsWith('conv');
+  return typeof id === 'string' && /^conv_[a-zA-Z0-9]+$/.test(id);
 }
 
 export function isLegacyThreadId(id?: string | null): id is string {
-  return !!id && id.startsWith('thread');
+  return typeof id === 'string' && /^thread_[a-zA-Z0-9]+$/.test(id);
+}
+
+export async function findOwnedHistoryRows(ownerId: string, threadId: string) {
+  const doc = await createDynamoDBClient();
+  const rows = [];
+  let lastKey: QueryCommandOutput['LastEvaluatedKey'];
+  do {
+    const result = await doc.send(new QueryCommand({
+      TableName: CHAT_HISTORY_TABLE,
+      KeyConditionExpression: 'UserId = :owner',
+      FilterExpression: 'threadId = :thread OR legacyThreadId = :thread',
+      ExpressionAttributeValues: { ':owner': ownerId, ':thread': threadId },
+      ConsistentRead: true,
+      ExclusiveStartKey: lastKey,
+    }));
+    rows.push(...(result.Items || []));
+    lastKey = result.LastEvaluatedKey;
+  } while (lastKey);
+  return rows;
+}
+
+export async function authorizeConversation(openai: OpenAI, threadId: string, ownerId: string) {
+  if (isConversationId(threadId)) {
+    const conversation = await openai.conversations.retrieve(threadId).catch((error: unknown) => {
+      if (error instanceof OpenAI.NotFoundError) return null;
+      throw error;
+    });
+    // A provider owner takes precedence over older local records.
+    const metadata = conversation?.metadata;
+    const recordedOwner = metadata && typeof metadata === 'object' && 'userId' in metadata ? metadata.userId : null;
+    if (recordedOwner != null && recordedOwner !== '') {
+      if (recordedOwner !== ownerId) throw new ConversationAccessError();
+      return { exists: true };
+    }
+    if ((await findOwnedHistoryRows(ownerId, threadId)).length) return { exists: !!conversation };
+  } else if (isLegacyThreadId(threadId) && (await findOwnedHistoryRows(ownerId, threadId)).length) {
+    return { exists: true };
+  }
+  throw new ConversationAccessError();
 }
 
 function cleanMetadata(metadata?: Record<string, unknown>): Record<string, string> | undefined {
@@ -29,20 +70,16 @@ function cleanMetadata(metadata?: Record<string, unknown>): Record<string, strin
 }
 
 async function findMigratedConversationId(oldThreadId: string): Promise<string | null> {
-  try {
-    const doc = await createDynamoDBClient();
-    const res = await doc.send(new GetCommand({
-      TableName: CHAT_HISTORY_TABLE,
-      Key: { UserId: MIGRATION_PARTITION, Timestamp: oldThreadId },
-    }));
-    return (res.Item?.conversationId as string) || null;
-  } catch (e) {
-    console.warn('[WARN] 查詢 thread 遷移對照失敗:', e);
-    return null;
-  }
+  const doc = await createDynamoDBClient();
+  const res = await doc.send(new GetCommand({
+    TableName: CHAT_HISTORY_TABLE,
+    Key: { UserId: MIGRATION_PARTITION, Timestamp: oldThreadId },
+    ConsistentRead: true,
+  }));
+  return (res.Item?.conversationId as string) || null;
 }
 
-async function saveMigrationMapping(oldThreadId: string, conversationId: string) {
+async function saveMigrationMapping(oldThreadId: string, conversationId: string, expectedId: string | null) {
   try {
     const doc = await createDynamoDBClient();
     await doc.send(new PutCommand({
@@ -53,28 +90,28 @@ async function saveMigrationMapping(oldThreadId: string, conversationId: string)
         conversationId,
         migratedAt: new Date().toISOString(),
       },
+      ConditionExpression: expectedId ? 'conversationId = :previous' : 'attribute_not_exists(UserId)',
+      ...(expectedId ? { ExpressionAttributeValues: { ':previous': expectedId } } : {}),
     }));
+    return true;
   } catch (e) {
-    console.warn('[WARN] 寫入 thread 遷移對照失敗:', e);
+    if (e instanceof Error && e.name === 'ConditionalCheckFailedException') return false;
+    throw e;
   }
 }
 
 // 將 ChatHistory 中引用舊 threadId 的列改指向新 conversationId（保留 legacyThreadId 供追溯）
-async function updateChatHistoryThreadId(oldThreadId: string, conversationId: string) {
+async function updateChatHistoryThreadId(oldThreadId: string, conversationId: string, ownerId: string) {
   try {
     const doc = await createDynamoDBClient();
-    const res = await doc.send(new QueryCommand({
-      TableName: CHAT_HISTORY_TABLE,
-      IndexName: 'threadId-index',
-      KeyConditionExpression: 'threadId = :t',
-      ExpressionAttributeValues: { ':t': oldThreadId },
-    }));
-    for (const item of res.Items || []) {
-      if (item.UserId === MIGRATION_PARTITION) continue;
+    const rows = await findOwnedHistoryRows(ownerId, oldThreadId);
+    for (const item of rows) {
+      if (item.threadId !== oldThreadId) continue;
       await doc.send(new UpdateCommand({
         TableName: CHAT_HISTORY_TABLE,
         Key: { UserId: item.UserId, Timestamp: item.Timestamp },
         UpdateExpression: 'SET threadId = :n, legacyThreadId = :o',
+        ConditionExpression: 'threadId = :o',
         ExpressionAttributeValues: { ':n': conversationId, ':o': oldThreadId },
       }));
     }
@@ -87,13 +124,13 @@ async function updateChatHistoryThreadId(oldThreadId: string, conversationId: st
  * 懶遷移：把舊 Assistants thread 的近期訊息搬進新 Conversation。
  * Assistants API 日落後 threads.messages.list 會失敗，此時建立空的 conversation（歷史遺失但可繼續對話）。
  */
-export async function migrateThreadToConversation(
+async function migrateThreadToConversation(
   openai: OpenAI,
   threadId: string,
-  metadata?: Record<string, unknown>
+  metadata: Record<string, unknown> & { userId: string }
 ): Promise<string> {
   const existing = await findMigratedConversationId(threadId);
-  if (existing) return existing;
+  if (existing && (await authorizeConversation(openai, existing, metadata.userId)).exists) return existing;
 
   type SeedItem =
     | { type: 'message'; role: 'user'; content: { type: 'input_text'; text: string }[] }
@@ -141,8 +178,17 @@ export async function migrateThreadToConversation(
     }
   }
 
-  await saveMigrationMapping(threadId, conversation.id);
-  await updateChatHistoryThreadId(threadId, conversation.id);
+  if (!(await saveMigrationMapping(threadId, conversation.id, existing))) {
+    const winner = await findMigratedConversationId(threadId);
+    if (!winner || !(await authorizeConversation(openai, winner, metadata.userId)).exists) {
+      throw new ConversationAccessError();
+    }
+    await openai.conversations.delete(conversation.id).catch(error => {
+      console.warn('[WARN] 清理重複遷移的對話失敗:', error);
+    });
+    return winner;
+  }
+  await updateChatHistoryThreadId(threadId, conversation.id, metadata.userId);
   console.log('[INFO] 已將 thread 遷移為 conversation:', { threadId, conversationId: conversation.id, seededItems: items.length });
   return conversation.id;
 }
@@ -159,15 +205,18 @@ export interface EnsureConversationResult {
  */
 export async function ensureConversation(
   openai: OpenAI,
-  threadOrConversationId?: string | null,
-  metadata?: Record<string, unknown>
+  threadOrConversationId: string | null | undefined,
+  metadata: Record<string, unknown> & { userId: string }
 ): Promise<EnsureConversationResult> {
-  if (isConversationId(threadOrConversationId)) {
-    return { conversationId: threadOrConversationId, migrated: false, created: false };
-  }
-  if (isLegacyThreadId(threadOrConversationId)) {
-    const conversationId = await migrateThreadToConversation(openai, threadOrConversationId, metadata);
-    return { conversationId, migrated: true, created: false };
+  if (threadOrConversationId) {
+    const { exists } = await authorizeConversation(openai, threadOrConversationId, metadata.userId);
+    if (exists && isConversationId(threadOrConversationId)) {
+      return { conversationId: threadOrConversationId, migrated: false, created: false };
+    }
+    if (isLegacyThreadId(threadOrConversationId)) {
+      const conversationId = await migrateThreadToConversation(openai, threadOrConversationId, metadata);
+      return { conversationId, migrated: true, created: false };
+    }
   }
   const conversation = await openai.conversations.create({ metadata: cleanMetadata(metadata) });
   return { conversationId: conversation.id, migrated: false, created: true };
