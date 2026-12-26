@@ -13,7 +13,7 @@ const JOB_ID_RE = /^[A-Za-z0-9_-]{1,64}\.[0-9a-fA-F-]{36}$/;
  * Fly 的 proxy 會依 fly-replay 自動轉送，這裡不需特別處理。
  * 回應沿用 Worker 的狀態碼與內容（前端把 4xx 視為任務遺失、要求重新提交）。
  */
-export async function GET(request: Request, { params }: { params: { jobId: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ jobId: string }> }) {
   const auth = requireMember(request);
   if ('response' in auth) return auth.response;
 
@@ -22,7 +22,7 @@ export async function GET(request: Request, { params }: { params: { jobId: strin
     return NextResponse.json({ error: 'WORKER_NOT_CONFIGURED', message: '未設定轉錄服務' }, { status: 501 });
   }
 
-  const jobId = String(params.jobId || '');
+  const jobId = String((await params).jobId || '');
   if (!JOB_ID_RE.test(jobId)) {
     return NextResponse.json({ error: 'JOB_NOT_FOUND', message: '找不到此轉錄任務' }, { status: 404 });
   }

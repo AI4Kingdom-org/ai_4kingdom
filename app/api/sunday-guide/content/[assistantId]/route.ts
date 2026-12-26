@@ -9,10 +9,10 @@ const SUNDAY_GUIDE_TABLE = process.env.NEXT_PUBLIC_SUNDAY_GUIDE_TABLE || 'Sunday
 
 export async function GET(
   request: Request,
-  { params }: { params: { assistantId: string } }
+  { params }: { params: Promise<{ assistantId: string }> }
 ) {
   try {
-    const { assistantId } = params;
+    const { assistantId } = await params;
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');  // 獲取內容類型
     const userId = searchParams.get('userId'); // 獲取用戶 ID

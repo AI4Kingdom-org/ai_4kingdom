@@ -35,7 +35,7 @@ export async function uploadToWordPressMedia(params: {
       'Content-Type': params.contentType,
       'Content-Disposition': `attachment; filename="${params.fileName}"`,
     },
-    body: params.buffer,
+    body: new Uint8Array(params.buffer),
   });
 
   if (!response.ok) {

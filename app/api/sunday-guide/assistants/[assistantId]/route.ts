@@ -14,14 +14,14 @@ interface Assistant {
 
 export async function GET(
   request: Request,
-  { params }: { params: { assistantId: string } }
+  { params }: { params: Promise<{ assistantId: string }> }
 ) {
   // 管理用端點：僅限管理員或帶 service token 的內部呼叫（見 app/lib/identity/admin.ts）
   const auth = await requireAdmin(request);
   if ('response' in auth) return auth.response;
 
   try {
-    const { assistantId } = params;
+    const { assistantId } = await params;
     console.log('获取助手信息:', assistantId);
 
     const docClient = await createDynamoDBClient();
@@ -61,13 +61,13 @@ export async function GET(
 
 export async function PUT(
   request: Request,
-  { params }: { params: { assistantId: string } }
+  { params }: { params: Promise<{ assistantId: string }> }
 ) {
   const auth = await requireAdmin(request);
   if ('response' in auth) return auth.response;
 
   try {
-    const { assistantId } = params;
+    const { assistantId } = await params;
     const { transcription } = await request.json();
 
     if (!transcription) {
@@ -128,13 +128,13 @@ export async function PUT(
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { assistantId: string } }
+  { params }: { params: Promise<{ assistantId: string }> }
 ) {
   const auth = await requireAdmin(request);
   if ('response' in auth) return auth.response;
 
   try {
-    const { assistantId } = params;
+    const { assistantId } = await params;
     console.log('删除助手:', assistantId);
 
     const docClient = await createDynamoDBClient();

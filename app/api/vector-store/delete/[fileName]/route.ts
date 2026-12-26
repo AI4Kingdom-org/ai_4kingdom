@@ -9,19 +9,20 @@ const openai = new OpenAI({
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { fileName: string } }
+  { params }: { params: Promise<{ fileName: string }> }
 ) {
   // 管理用端點：僅限管理員或帶 service token 的內部呼叫（見 app/lib/identity/admin.ts）
   const auth = await requireAdmin(request);
   if ('response' in auth) return auth.response;
 
   try {
+    const { fileName } = await params;
     // 获取所有文件列表
     const files = await openai.files.list();
     
     // 找到匹配的文件
     const targetFile = files.data.find(file => 
-      file.filename === params.fileName && file.purpose === 'assistants'
+      file.filename === fileName && file.purpose === 'assistants'
     );
 
     if (!targetFile) {

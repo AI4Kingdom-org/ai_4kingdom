@@ -4,10 +4,10 @@ import { ScanCommand } from "@aws-sdk/lib-dynamodb";
 
 export async function GET(
   request: Request,
-  { params }: { params: { assistantId: string } }
+  { params }: { params: Promise<{ assistantId: string }> }
 ) {
   try {
-    const { assistantId } = params;
+    const { assistantId } = await params;
     const docClient = await createDynamoDBClient();
     
     const command = new ScanCommand({
