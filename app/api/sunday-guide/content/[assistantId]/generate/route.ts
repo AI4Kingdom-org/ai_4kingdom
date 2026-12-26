@@ -7,14 +7,14 @@ import { requireAdmin } from '@/app/lib/identity/admin';
 
 export async function POST(
   request: Request,
-  { params }: { params: { assistantId: string } }
+  { params }: { params: Promise<{ assistantId: string }> }
 ) {
   // 管理用端點：僅限管理員或帶 service token 的內部呼叫（見 app/lib/identity/admin.ts）
   const auth = await requireAdmin(request);
   if ('response' in auth) return auth.response;
 
   try {
-    const { assistantId } = params;
+    const { assistantId } = await params;
     const { type, fileId } = await request.json();
 
     if (!fileId) {

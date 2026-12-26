@@ -1,9 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  experimental: {
-    // 保持原生 require，避免 Next.js bundle 後路徑失效
-    serverComponentsExternalPackages: ['ffmpeg-static', 'yt-dlp-wrap'],
-  },
+  // 保持原生 require，避免 Next.js bundle 後路徑失效
+  serverExternalPackages: ['ffmpeg-static', 'yt-dlp-wrap'],
   // 不要把金鑰放進 env：那會在建置時寫死進程式碼。伺服器端執行時由 .env.production 讀取。
   poweredByHeader: false,
   async headers() {

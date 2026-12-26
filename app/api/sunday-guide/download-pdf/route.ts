@@ -36,8 +36,7 @@ function escapeHtml(text: string): string {
 
 // 定義主日信息導航 PDF 下載的 API 路由
 export async function GET(
-  request: Request,
-  { params }: { params: { id?: string } }
+  request: Request
 ) {
   // 「下载完整版」僅限登入會員；訪客可線上閱讀但不能下載
   const auth = requireMember(request);

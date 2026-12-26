@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAiToolById, sanitizeText } from '@/app/utils/aiToolsDirectory';
 
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const id = sanitizeText(params.id, 200);
+    const id = sanitizeText((await params).id, 200);
     if (!id) {
       return NextResponse.json({ success: false, error: '缺少工具编号。' }, { status: 400 });
     }

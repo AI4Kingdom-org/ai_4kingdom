@@ -7,7 +7,7 @@ import { getRequestIdentity, unauthorized } from '../../../lib/identity/server';
 
 export async function DELETE(
   request: Request,
-  context: { params: { threadId: string } }
+  context: { params: Promise<{ threadId: string }> }
 ) {
   const identity = getRequestIdentity(request);
   if (!identity) return unauthorized();
@@ -15,7 +15,7 @@ export async function DELETE(
   try {
     // 只能刪自己的對話：以簽章身分查詢，不再相信 user-id 標頭
     const userId = identity.id;
-    const { threadId } = context.params;
+    const { threadId } = await context.params;
 
     console.log('[DEBUG] 开始删除对话:', { userId, threadId });
 
