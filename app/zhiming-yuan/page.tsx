@@ -1,18 +1,11 @@
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
-import WithChat from '../components/layouts/WithChat';
-import { useAuth } from '../contexts/AuthContext';
-import { useChat } from '../contexts/ChatContext';
-import ConversationList from '../components/ConversationList';
-import MessageList from '../components/Chat/MessageList';
-import ChatInput from '../components/Chat/ChatInput';
-import AIFloatingBubble from '../components/Chat/AIFloatingBubble';
+import SermonChat from '../components/Chat/SermonChat';
 import IframeAutoHeight from '../components/IframeAutoHeight';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
-import chatStyles from './navigator/chat.module.css';
 import { ASSISTANT_IDS } from '../config/constants';
 
 // DynamoDB 內容讀取：批次腳本以 SUNDAY_GUIDE 助手 ID 寫入，待遷移後改為 ZHIMING_YUAN
@@ -108,120 +101,6 @@ const INTRO =
   '我可以根据远志明牧师《耶稣颂》的内容，陪你一起认识耶稣、默想祂的生平与教导。你可以在左侧选一篇文章，查看信息总结、每日灵修与查经指引，也可以直接问我关于信仰与圣经的问题。\n\n' +
   '今天想从哪里开始呢？';
 
-// ─────────────────────────────────────────────────────────────────
-function ZhimingChat() {
-  const { user, identityId } = useAuth();
-  // 訪客也能使用聊天：對話紀錄以身分 id（會員 userId／訪客 guest id）為 key
-  const chatUserId = user?.user_id || identityId;
-
-  // ── Floating chat widget ──────────────────────────────────────
-  const [chatOpen, setChatOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  // 新對話：問候語顯示在最上方
-  const [intro, setIntro] = useState<string | null>(INTRO);
-
-  // ── Chat context ──────────────────────────────────────────────
-  const {
-    messages,
-    currentThreadId,
-    setCurrentThreadId,
-    sendMessage,
-    isLoading: chatLoading,
-    error: chatError,
-    setError: setChatError,
-    setMessages,
-    loadChatHistory,
-  } = useChat();
-  const shouldLoadHistory = useRef(false);
-
-  // ── Auto-clear chat error ─────────────────────────────────────
-  useEffect(() => {
-    if (chatError) {
-      const t = setTimeout(() => setChatError(''), 8000);
-      return () => clearTimeout(t);
-    }
-  }, [chatError, setChatError]);
-
-  useEffect(() => {
-    if (currentThreadId && chatUserId && shouldLoadHistory.current) {
-      shouldLoadHistory.current = false;
-      loadChatHistory(chatUserId);
-    }
-  }, [currentThreadId]);
-
-  // ── Chat callbacks ────────────────────────────────────────────
-  const handleCreateNewThread = () => {
-    setCurrentThreadId(null);
-    setMessages([]);
-    setIntro(INTRO);
-  };
-
-  const handleSelectThread = (threadId: string) => {
-    if (threadId === currentThreadId) return;
-    shouldLoadHistory.current = true;
-    setChatError('');
-    setMessages([]);
-    setIntro(null);
-    setCurrentThreadId(threadId);
-    setSidebarOpen(false);
-  };
-
-  const handleSendMessage = async (message: string) => {
-    await sendMessage(message);
-    window.dispatchEvent(new CustomEvent('refreshConversations'));
-  };
-
-  if (!chatUserId) return null;
-
-  return (
-    <>
-      {/* Chat panel */}
-      <div className={`${chatStyles.floatingPanel}${chatOpen ? ' ' + chatStyles.panelOpen : ''}`}>
-        <div className={chatStyles.panelHeader}>
-          <span className={chatStyles.panelTitle}>遠志明耶穌頌 AI 助手</span>
-          <button className={chatStyles.panelClose} onClick={() => setChatOpen(false)}>✕</button>
-        </div>
-        <div className={chatStyles.chatWrapper}>
-          <div className={`${chatStyles.sidebar}${sidebarOpen ? ' ' + chatStyles.sidebarOpen : ''}`}>
-            <button
-              className={chatStyles.sidebarToggle}
-              onClick={() => setSidebarOpen(v => !v)}
-            >
-              <span>📋 對話記錄</span>
-              <span>{sidebarOpen ? '▲' : '▼'}</span>
-            </button>
-            <ConversationList
-              userId={chatUserId}
-              type="zhiming-yuan"
-              currentThreadId={currentThreadId}
-              onSelectThread={handleSelectThread}
-              isCreating={false}
-              onCreateNewThread={handleCreateNewThread}
-              sidebarMode={true}
-            />
-          </div>
-          <div className={chatStyles.main}>
-            <MessageList messages={intro ? [{ sender: 'bot', text: intro }, ...messages] : messages} isLoading={chatLoading} />
-            {chatError && (
-              <div style={{ color: '#f55', padding: '6px 16px', background: '#3a0000' }}>
-                {chatError}
-              </div>
-            )}
-            <ChatInput onSend={handleSendMessage} isLoading={chatLoading} />
-          </div>
-        </div>
-      </div>
-
-      {/* Bubble toggle button */}
-      <AIFloatingBubble
-        open={chatOpen}
-        onToggle={() => { setChatOpen(v => !v); setSidebarOpen(false); }}
-      />
-    </>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────────
 export default function ZhimingYuanPage() {
   // ── Document list ─────────────────────────────────────────────
   const [allFiles, setAllFiles] = useState<FileRecord[]>([]);
@@ -255,7 +134,7 @@ export default function ZhimingYuanPage() {
   // ── Fetch document list from DynamoDB (unitId=zhiming-yuan) ───
   const fetchAllFileRecords = async () => {
     try {
-      const res = await fetch('/api/sunday-guide/public-documents');
+      const res = await fetch('/api/sunday-guide/public-documents/zhiming-yuan');
       if (!res.ok) throw new Error('獲取文件記錄失敗');
       const data = await res.json();
       if (data.success && data.records) {
@@ -465,9 +344,7 @@ export default function ZhimingYuanPage() {
       </div>
 
       {/* 聊天需要身分，登入確認完才出現；文章閱讀不必等 */}
-      <WithChat chatType="zhiming-yuan">
-        <ZhimingChat />
-      </WithChat>
+      <SermonChat chatType="zhiming-yuan" title="遠志明耶穌頌 AI 助手" intro={INTRO} />
       <IframeAutoHeight />
     </div>
   );

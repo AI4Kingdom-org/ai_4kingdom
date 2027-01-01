@@ -2,10 +2,10 @@
 
 import { useState, useEffect } from 'react';
 import SermonInputTabs from '../components/SermonInputTabs';
-import WithChat from '../components/layouts/WithChat';
 import UserIdDisplay from '../components/UserIdDisplay';
 import { useCredit } from '../contexts/CreditContext';
 import { useAuth } from '../contexts/AuthContext';
+import { useSermonList } from '../utils/useSermonList';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
 
@@ -23,7 +23,7 @@ export default function JianZhuPage() {
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [uploadTime, setUploadTime] = useState<string>('');
   const [isUploadDisabled, setIsUploadDisabled] = useState(false);
-  const [allFiles, setAllFiles] = useState<Array<{ fileName: string; sermonTitle?: string | null; uploadDate: string; fileId: string; uploaderId?: string }>>([]);
+  const { allFiles, setAllFiles, listLoading, refresh } = useSermonList('jianZhu');
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingFileId, setEditingFileId] = useState<string | null>(null);
@@ -49,26 +49,8 @@ export default function JianZhuPage() {
   useEffect(() => { localStorage.setItem('currentUnitId', 'jianZhu'); }, []);
 
   const fetchAllFileRecords = async () => {
-    try {
-      const res = await fetch(`/api/sunday-guide/documents?allUsers=true&unitId=jianZhu`);
-      if (!res.ok) throw new Error('獲取文件記錄失敗');
-      const data = await res.json();
-      if (data.success && data.records) {
-        const sorted = data.records.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setAllFiles(sorted.map((rec: any) => ({
-          fileName: rec.fileName || '未命名文件',
-          sermonTitle: rec.sermonTitle || null,
-          uploadDate: new Date(rec.createdAt).toLocaleDateString('zh-TW'),
-          fileId: rec.fileId || '',
-          uploaderId: rec.userId || '未知',
-        })));
-        setCurrentPage(1);
-      } else {
-        setAllFiles([]);
-      }
-    } catch {
-      setAllFiles([]);
-    }
+    await refresh();
+    setCurrentPage(1);
   };
 
   const handleDelete = async (fileId: string, uploaderId?: string) => {
@@ -121,8 +103,6 @@ export default function JianZhuPage() {
     }
   };
 
-  useEffect(() => { fetchAllFileRecords(); }, [user]);
-
   const handleFileProcessed = async (_content: ProcessedContent) => {
     setIsProcessing(false);
     await fetchAllFileRecords();
@@ -148,153 +128,151 @@ export default function JianZhuPage() {
   };
 
   return (
-    <WithChat chatType="sunday-guide">
-      <div className={styles.container}>
-        <UserIdDisplay />
+    <div className={styles.container}>
+      <UserIdDisplay />
 
-        {/* =============== 1. Upload Section =============== */}
-        {hasUploadPermission && (
-          <section className={styles.uploadHero}>
-            <h2 className={styles.uploadHeroTitle}>上传讲章</h2>
-            <p className={styles.uploadHeroDesc}>
-              上传主日讲章文件，系统将自动生成<strong>信息总结</strong>、<strong>每日灵修</strong>与<strong>查经指引</strong>。
-              <br />
-              支持格式：<strong>PDF / 文件</strong>、<strong>YouTube 链接</strong>、<strong>音频文件</strong>
-            </p>
+      {/* =============== 1. Upload Section =============== */}
+      {hasUploadPermission && (
+        <section className={styles.uploadHero}>
+          <h2 className={styles.uploadHeroTitle}>上传讲章</h2>
+          <p className={styles.uploadHeroDesc}>
+            上传主日讲章文件，系统将自动生成<strong>信息总结</strong>、<strong>每日灵修</strong>与<strong>查经指引</strong>。
+            <br />
+            支持格式：<strong>PDF / 文件</strong>、<strong>YouTube 链接</strong>、<strong>音频文件</strong>
+          </p>
 
-            {isUploadDisabled && (
-              <span className={styles.creditWarningInline}>额度不足，无法上传</span>
-            )}
-            {!isUploadDisabled && remainingCredits > 0 && remainingCredits < 20 && (
-              <span className={styles.creditWarningInline} style={{ background: '#fef3c7', color: '#92400e' }}>
-                余额较低 ({remainingCredits})
-              </span>
-            )}
+          {isUploadDisabled && (
+            <span className={styles.creditWarningInline}>额度不足，无法上传</span>
+          )}
+          {!isUploadDisabled && remainingCredits > 0 && remainingCredits < 20 && (
+            <span className={styles.creditWarningInline} style={{ background: '#fef3c7', color: '#92400e' }}>
+              余额较低 ({remainingCredits})
+            </span>
+          )}
 
-            <div className={styles.uploadArea}>
-              <SermonInputTabs
-                onFileProcessed={handleFileProcessed}
-                setIsProcessing={setIsProcessing}
-                setUploadProgress={setUploadProgress}
-                setUploadTime={setUploadTime}
-                disabled={isUploadDisabled}
-                assistantId={ASSISTANT_IDS.JIAN_ZHU}
-                vectorStoreId={VECTOR_STORE_IDS.JIAN_ZHU}
-                unitId="jianZhu"
-              />
-            </div>
-
-            {isProcessing && (
-              <div className={styles.processingAlert}>
-                <p>处理中，约需 3-5 分钟，请勿关闭页面...</p>
-              </div>
-            )}
-            {uploadTime && (
-              <span className={styles.uploadTimeBadge}>✓ 完成于 {uploadTime}</span>
-            )}
-          </section>
-        )}
-
-        {/* =============== 2. Sidebar + Placeholder =============== */}
-        <div className={styles.mainLayout}>
-          <aside className={styles.docsSection}>
-            <h4 className={styles.docsSectionTitle}>
-              📚 文档列表
-              <span className={styles.docsSectionHint}>— 选择一份讲章</span>
-            </h4>
-
-            {recentFiles.length === 0 ? (
-              <div className={styles.noDocs}>暂无文档</div>
-            ) : (
-              <>
-                <ul className={styles.docsListScrollable}>
-                  {recentFiles.map((file, idx) => (
-                    <li
-                      key={file.fileId || idx}
-                      className={`${styles.docItem} ${selectedFileId === file.fileId ? styles.docItemSelected : ''}`}
-                      onClick={() => handleSelectFile(file.fileId, file.fileName)}
-                      title="点击选择此文档"
-                    >
-                      {(user?.user_id && (user.user_id === file.uploaderId || allowedUploaders.includes(user.user_id))) ? (
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleDelete(file.fileId, file.uploaderId); }}
-                          disabled={deletingId === file.fileId}
-                          className={styles.deleteButton}
-                          title="删除此文档"
-                        >
-                          {deletingId === file.fileId ? '...' : '×'}
-                        </button>
-                      ) : (
-                        <span className={styles.deleteButtonPlaceholder} />
-                      )}
-                      <span className={styles.docIndex}>{(currentPage - 1) * filesPerPage + idx + 1}.</span>
-                      {editingFileId === file.fileId ? (
-                        <input
-                          className={styles.docTitleInput}
-                          value={editingTitle}
-                          autoFocus
-                          onChange={e => setEditingTitle(e.target.value)}
-                          onBlur={() => handleRenameTitle(file.fileId, editingTitle)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') handleRenameTitle(file.fileId, editingTitle);
-                            if (e.key === 'Escape') setEditingFileId(null);
-                          }}
-                          onClick={e => e.stopPropagation()}
-                        />
-                      ) : (
-                        <>
-                          <span className={styles.docFileName}>{file.fileName || file.sermonTitle}{file.sermonTitle && file.sermonTitle !== file.fileName && file.sermonTitle !== file.fileName.replace(/\.[^.]+$/, '') ? <span style={{ display: 'block', fontSize: '0.8em', fontWeight: 'normal', color: '#94a3b8' }}>{file.sermonTitle}</span> : null}</span>
-                          {user?.user_id && (user.user_id === file.uploaderId || allowedUploaders.includes(user.user_id)) && (
-                            <button
-                              className={styles.editTitleButton}
-                              title="編輯標題"
-                              onClick={e => {
-                                e.stopPropagation();
-                                setEditingTitle(file.sermonTitle || file.fileName);
-                                setEditingFileId(file.fileId);
-                              }}
-                            >✎</button>
-                          )}
-                        </>
-                      )}
-                      <span className={styles.docDate}>{file.uploadDate}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                {allFiles.length > 0 && (
-                  <div className={styles.pagination}>
-                    <button
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={currentPage === 1}
-                      className={styles.paginationButton}
-                    >
-                      ←
-                    </button>
-                    <span className={styles.paginationInfo}>{currentPage} / {totalPages}</span>
-                    <button
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={currentPage === totalPages}
-                      className={styles.paginationButton}
-                    >
-                      →
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </aside>
-
-          <div className={styles.guidePlaceholder}>
-            <div className={styles.guidePlaceholderIcon}>👈</div>
-            <p className={styles.guidePlaceholderText}>
-              选择讲章后可前往<br />
-              <a href="/jian-zhu/navigator" style={{ color: '#0070f3', textDecoration: 'underline' }}>建主信息導覽</a><br />
-              查看信息总结、灵修与查经
-            </p>
+          <div className={styles.uploadArea}>
+            <SermonInputTabs
+              onFileProcessed={handleFileProcessed}
+              setIsProcessing={setIsProcessing}
+              setUploadProgress={setUploadProgress}
+              setUploadTime={setUploadTime}
+              disabled={isUploadDisabled}
+              assistantId={ASSISTANT_IDS.JIAN_ZHU}
+              vectorStoreId={VECTOR_STORE_IDS.JIAN_ZHU}
+              unitId="jianZhu"
+            />
           </div>
+
+          {isProcessing && (
+            <div className={styles.processingAlert}>
+              <p>处理中，约需 3-5 分钟，请勿关闭页面...</p>
+            </div>
+          )}
+          {uploadTime && (
+            <span className={styles.uploadTimeBadge}>✓ 完成于 {uploadTime}</span>
+          )}
+        </section>
+      )}
+
+      {/* =============== 2. Sidebar + Placeholder =============== */}
+      <div className={styles.mainLayout}>
+        <aside className={styles.docsSection}>
+          <h4 className={styles.docsSectionTitle}>
+            📚 文档列表
+            <span className={styles.docsSectionHint}>— 选择一份讲章</span>
+          </h4>
+
+          {recentFiles.length === 0 ? (
+            <div className={styles.noDocs}>{listLoading ? '加载中...' : '暂无文档'}</div>
+          ) : (
+            <>
+              <ul className={styles.docsListScrollable}>
+                {recentFiles.map((file, idx) => (
+                  <li
+                    key={file.fileId || idx}
+                    className={`${styles.docItem} ${selectedFileId === file.fileId ? styles.docItemSelected : ''}`}
+                    onClick={() => handleSelectFile(file.fileId, file.fileName)}
+                    title="点击选择此文档"
+                  >
+                    {(user?.user_id && (user.user_id === file.uploaderId || allowedUploaders.includes(user.user_id))) ? (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); handleDelete(file.fileId, file.uploaderId); }}
+                        disabled={deletingId === file.fileId}
+                        className={styles.deleteButton}
+                        title="删除此文档"
+                      >
+                        {deletingId === file.fileId ? '...' : '×'}
+                      </button>
+                    ) : (
+                      <span className={styles.deleteButtonPlaceholder} />
+                    )}
+                    <span className={styles.docIndex}>{(currentPage - 1) * filesPerPage + idx + 1}.</span>
+                    {editingFileId === file.fileId ? (
+                      <input
+                        className={styles.docTitleInput}
+                        value={editingTitle}
+                        autoFocus
+                        onChange={e => setEditingTitle(e.target.value)}
+                        onBlur={() => handleRenameTitle(file.fileId, editingTitle)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') handleRenameTitle(file.fileId, editingTitle);
+                          if (e.key === 'Escape') setEditingFileId(null);
+                        }}
+                        onClick={e => e.stopPropagation()}
+                      />
+                    ) : (
+                      <>
+                        <span className={styles.docFileName}>{file.fileName || file.sermonTitle}{file.sermonTitle && file.sermonTitle !== file.fileName && file.sermonTitle !== file.fileName.replace(/\.[^.]+$/, '') ? <span style={{ display: 'block', fontSize: '0.8em', fontWeight: 'normal', color: '#94a3b8' }}>{file.sermonTitle}</span> : null}</span>
+                        {user?.user_id && (user.user_id === file.uploaderId || allowedUploaders.includes(user.user_id)) && (
+                          <button
+                            className={styles.editTitleButton}
+                            title="編輯標題"
+                            onClick={e => {
+                              e.stopPropagation();
+                              setEditingTitle(file.sermonTitle || file.fileName);
+                              setEditingFileId(file.fileId);
+                            }}
+                          >✎</button>
+                        )}
+                      </>
+                    )}
+                    <span className={styles.docDate}>{file.uploadDate}</span>
+                  </li>
+                ))}
+              </ul>
+
+              {allFiles.length > 0 && (
+                <div className={styles.pagination}>
+                  <button
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                    className={styles.paginationButton}
+                  >
+                    ←
+                  </button>
+                  <span className={styles.paginationInfo}>{currentPage} / {totalPages}</span>
+                  <button
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages}
+                    className={styles.paginationButton}
+                  >
+                    →
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </aside>
+
+        <div className={styles.guidePlaceholder}>
+          <div className={styles.guidePlaceholderIcon}>👈</div>
+          <p className={styles.guidePlaceholderText}>
+            选择讲章后可前往<br />
+            <a href="/jian-zhu/navigator" style={{ color: '#0070f3', textDecoration: 'underline' }}>建主信息導覽</a><br />
+            查看信息总结、灵修与查经
+          </p>
         </div>
       </div>
-    </WithChat>
+    </div>
   );
 }
