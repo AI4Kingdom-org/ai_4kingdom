@@ -103,14 +103,14 @@ function AgapeNavigatorContent() {
         setFileList(mapped);
         // 先嘗試從 localStorage 恢復選擇
         const storedId = typeof window !== 'undefined' ? localStorage.getItem('selectedFileId') : null;
-        const storedName = typeof window !== 'undefined' ? localStorage.getItem('selectedFileName') : null;
         const storedItem = storedId ? mapped.find(m => m.fileUniqueId === storedId) : null;
         const target = storedItem || mapped[0];
         setSelectedFileUniqueId(target.fileUniqueId);
         // localStorage 反映清單目前選中的講章（含載入預設）；Chat 以此為檢索範圍
         if (typeof window !== 'undefined') localStorage.setItem('selectedFileId', target.fileUniqueId);
         const displayName = (f: AgapeRecord) => f.fileName || f.sermonTitle || '';
-        setFileName(storedItem ? (storedName || displayName(storedItem)) : displayName(target));
+        setFileName(displayName(target));
+        if (typeof window !== 'undefined') localStorage.setItem('selectedFileName', displayName(target));
         setUploadTime(new Date(target.uploadTime).toLocaleDateString('zh-TW'));
       } else {
         setFileList([]);

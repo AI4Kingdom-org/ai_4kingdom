@@ -67,16 +67,18 @@ export default function AgapeChurchPage() {
   // Restore selected file from localStorage once files load
   useEffect(() => {
     if (allFiles.length === 0) return;
-    const storedId = typeof window !== 'undefined' ? localStorage.getItem('selectedFileId') : null;
-    const storedName = typeof window !== 'undefined' ? localStorage.getItem('selectedFileName') : null;
-    const target = (storedId ? allFiles.find(f => f.fileId === storedId) : null) || allFiles[0];
+    const storedId = localStorage.getItem('selectedFileId');
+    const wantedId = selectedFileId || storedId;
+    const target = (wantedId ? allFiles.find(f => f.fileId === wantedId) : null) || allFiles[0];
     if (!target) return;
-    if (!selectedFileId) setSelectedFileId(target.fileId);
+    setSelectedFileId(target.fileId);
     // 讓 localStorage 永遠反映「清單目前選中的講章」（含載入時的預設最新一篇），
     // Chat 即以此為檢索範圍；stale / 不存在的值會被校正成最新一篇。
-    if (typeof window !== 'undefined') localStorage.setItem('selectedFileId', target.fileId);
     const displayName = target.fileName || target.sermonTitle || '';
-    setNavFileName(storedName || displayName);
+    localStorage.setItem('selectedFileId', target.fileId);
+    // 檔名要跟著 ID 一起更新，否則會顯示上一個教會頁留下的檔名
+    localStorage.setItem('selectedFileName', displayName);
+    setNavFileName(displayName);
     setNavUploadTime(target.uploadDate);
   }, [allFiles]);
 

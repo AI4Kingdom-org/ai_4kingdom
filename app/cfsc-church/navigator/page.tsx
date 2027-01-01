@@ -101,14 +101,14 @@ function CfscChurchNavigatorContent() {
         }));
         setFileList(mapped);
         const storedId = typeof window !== 'undefined' ? localStorage.getItem('selectedFileId') : null;
-        const storedName = typeof window !== 'undefined' ? localStorage.getItem('selectedFileName') : null;
         const storedItem = storedId ? mapped.find(m => m.fileUniqueId === storedId) : null;
         const target = storedItem || mapped[0];
         const displayName = (f: CfscChurchRecord) => f.fileName || f.sermonTitle || '';
         setSelectedFileUniqueId(target.fileUniqueId);
         // localStorage 反映清單目前選中的講章（含載入預設）；Chat 以此為檢索範圍
         if (typeof window !== 'undefined') localStorage.setItem('selectedFileId', target.fileUniqueId);
-        setFileName(storedItem ? (storedName || displayName(storedItem)) : displayName(target));
+        setFileName(displayName(target));
+        if (typeof window !== 'undefined') localStorage.setItem('selectedFileName', displayName(target));
         setUploadTime(new Date(target.uploadTime).toLocaleDateString('zh-TW'));
       } else {
         setFileList([]);
