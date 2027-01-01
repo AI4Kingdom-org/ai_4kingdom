@@ -10,6 +10,7 @@ import { ConversationAccessError, ensureConversation } from '../../lib/openai/co
 import { toTokenUsage, extractResponseText } from '../../lib/openai/responses';
 import { acquireConversationLock, releaseConversationLock } from '../../lib/openai/conversationLock';
 import { getSundayGuideUnitConfig, findUnitByAssistantId, VECTOR_STORE_IDS } from '../../config/constants';
+import { CHAT_REPLY_STYLES, DEFAULT_CHAT_MAX_OUTPUT_TOKENS } from '../../config/chatReplyStyles';
 
 // Ensure dynamic behavior on Amplify/Next.js App Router
 export const dynamic = 'force-dynamic';
@@ -80,6 +81,13 @@ async function buildHomeschoolChildContext(userId?: string) {
     console.warn('[WARN] 構建 Homeschool 指令失敗，將略過:', e);
     return undefined;
   }
+}
+
+// 撞到輸出上限時，已寫好的內容照常顯示，並提示可以接著問
+const CONTINUE_HINT = '\n\n（回答较长，先到这里。输入「继续」可以接着看。）';
+
+function hitOutputLimit(response: any): boolean {
+  return response?.status === 'incomplete' && response?.incomplete_details?.reason === 'max_output_tokens';
 }
 
 // 將 Responses API 串流事件轉譯為前端既有的 Assistants 事件格式（維持 SSE 合約不變）
@@ -233,7 +241,10 @@ export async function POST(request: Request) {
     const homeschoolChildContext = config.type === 'homeschool' && identity.kind === 'member'
       ? await buildHomeschoolChildContext(identity.userId)
       : undefined;
-    const instructions = [profile.instructions, homeschoolChildContext].filter(Boolean).join('\n\n') || undefined;
+    const replyStyle = Object.hasOwn(CHAT_REPLY_STYLES, config.assistantId)
+      ? CHAT_REPLY_STYLES[config.assistantId]
+      : undefined;
+    const instructions = [profile.instructions, homeschoolChildContext, replyStyle?.instructions].filter(Boolean).join('\n\n') || undefined;
 
     // 若前端帶了選定的講章 fileId，且該記錄確實屬於本對話的單位/助手，就把 file_search 限縮到這篇；
     // 否則（沒選、或 fileId 是別頁殘留）維持搜尋整個單位向量庫。
@@ -297,7 +308,7 @@ export async function POST(request: Request) {
       ...(instructions ? { instructions } : {}),
       conversation: conversationId,
       input: [{ role: 'user' as const, content: String(message) }],
-      max_output_tokens: 2500,
+      max_output_tokens: replyStyle?.maxOutputTokens ?? DEFAULT_CHAT_MAX_OUTPUT_TOKENS,
       // 對話問答不需要深度推理；gpt-5.6 預設 medium 會產生大量計費的推理 token，改用 low
       reasoning: { effort: 'low' as const },
       ...(fileSearchTool ? { tools: [fileSearchTool] } : {})
@@ -320,6 +331,24 @@ export async function POST(request: Request) {
         async start(controller) {
           const encoder = new TextEncoder();
           let responseId: string | null = null;
+          let hasText = false;
+          const sendText = (value: string) => controller.enqueue(encoder.encode(sseEncode({
+            event: 'thread.message.delta',
+            data: { delta: { content: [{ type: 'text', text: { value } }] } }
+          })));
+          const finish = async (response: any) => {
+            // 記錄 token 使用量（Responses usage → 內部 Run usage 形狀）
+            const tokenUsage = toTokenUsage(response?.usage);
+            if (tokenUsage) {
+              await recordUsage(identity, tokenUsage, request);
+              controller.enqueue(encoder.encode(sseEncode({ event: 'usage.recorded', usage: tokenUsage })));
+            }
+            controller.enqueue(encoder.encode(sseEncode({
+              event: 'thread.run.completed',
+              data: { id: responseId || response?.id, thread_id: conversationId }
+            })));
+            controller.enqueue(encoder.encode(sseEncode({ event: 'done' })));
+          };
 
           try {
             for await (const event of responseStream as AsyncIterable<any>) {
@@ -333,28 +362,21 @@ export async function POST(request: Request) {
                   break;
                 }
                 case 'response.output_text.delta': {
-                  controller.enqueue(encoder.encode(sseEncode({
-                    event: 'thread.message.delta',
-                    data: { delta: { content: [{ type: 'text', text: { value: event.delta } }] } }
-                  })));
+                  if (event.delta?.trim()) hasText = true;
+                  sendText(event.delta);
                   break;
                 }
                 case 'response.completed': {
-                  // 記錄 token 使用量（Responses usage → 內部 Run usage 形狀）
-                  const tokenUsage = toTokenUsage(event.response?.usage);
-                  if (tokenUsage) {
-                    await recordUsage(identity, tokenUsage, request);
-                    controller.enqueue(encoder.encode(sseEncode({ event: 'usage.recorded', usage: tokenUsage })));
-                  }
-                  controller.enqueue(encoder.encode(sseEncode({
-                    event: 'thread.run.completed',
-                    data: { id: responseId || event.response?.id, thread_id: conversationId }
-                  })));
-                  controller.enqueue(encoder.encode(sseEncode({ event: 'done' })));
+                  await finish(event.response);
                   break;
                 }
                 case 'response.failed':
                 case 'response.incomplete': {
+                  if (hasText && hitOutputLimit(event.response)) {
+                    sendText(CONTINUE_HINT);
+                    await finish(event.response);
+                    break;
+                  }
                   console.error('[ERROR] Responses 串流未正常完成:', event.type, event.response?.error || event.response?.incomplete_details);
                   controller.enqueue(encoder.encode(sseEncode({
                     event: 'thread.run.failed',
@@ -421,12 +443,13 @@ export async function POST(request: Request) {
     // 非流式请求：單次呼叫即完成（不再需要輪詢）
     const response = await openai.responses.create(baseParams);
 
-    if ((response as any).status && (response as any).status !== 'completed') {
+    const partialReply = hitOutputLimit(response) ? extractResponseText(response).trim() : '';
+    if ((response as any).status && (response as any).status !== 'completed' && !partialReply) {
       console.error('[ERROR] 助手回應未完成:', (response as any).status, (response as any).error);
       throw new Error(`Assistant response failed with status: ${(response as any).status}`);
     }
 
-    const assistantReply = extractResponseText(response);
+    const assistantReply = partialReply ? partialReply + CONTINUE_HINT : extractResponseText(response);
 
     // 添加 token 使用量记录
     const tokenUsage = toTokenUsage((response as any).usage);
