@@ -1,7 +1,6 @@
 'use client';
 
 import { ReactNode, useEffect, useState, useMemo } from 'react';
-import { AuthProvider } from '../../contexts/AuthContext';
 import { ChatProvider } from '../../contexts/ChatContext';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../../config/constants';
 import { useAuth } from '../../contexts/AuthContext';
@@ -10,10 +9,11 @@ import { ChatType, CHAT_TYPE_CONFIGS } from '../../config/chatTypes';
 interface WithChatProps {
   children: ReactNode;
   chatType?: ChatType;
-  disableChatContext?: boolean; // skip ChatProvider for pages that don't use the bubble chat (still provides AuthProvider)
+  disableChatContext?: boolean; // skip ChatProvider for pages that don't use the bubble chat
 }
 
-function ChatWrapper({ children, chatType = 'general', disableChatContext = false }: { children: ReactNode, chatType?: ChatType, disableChatContext?: boolean }) {
+// 身分由 app/layout.tsx 的 AuthProvider 提供；這裡不可再包一層，否則 WP session 會查兩次
+export default function WithChat({ children, chatType = 'general', disableChatContext = false }: WithChatProps) {
   const { user, loading, identityId } = useAuth();
   const [isReady, setIsReady] = useState(false);
 
@@ -56,13 +56,3 @@ function ChatWrapper({ children, chatType = 'general', disableChatContext = fals
     </ChatProvider>
   );
 }
-
-export default function WithChat({ children, chatType = 'general', disableChatContext = false }: WithChatProps) {
-  return (
-    <AuthProvider optional={disableChatContext}>
-      <ChatWrapper chatType={chatType} disableChatContext={disableChatContext}>
-        {children}
-      </ChatWrapper>
-    </AuthProvider>
-  );
-} 

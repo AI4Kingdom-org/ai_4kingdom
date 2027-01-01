@@ -91,7 +91,8 @@ export function AuthProvider({ children, optional = false }: { children: React.R
         credentials: 'include', // 🔑 讓瀏覽器攜帶 WP 登入 Cookie
         mode: 'cors',
         headers: {
-          'Content-Type': 'application/json',
+          // 只有帶 body 時才送 Content-Type：GET 帶它會多觸發一次跨網域預檢（約 0.8–2 秒）
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
           Accept: 'application/json',
           ...(options.headers || {}),
         },

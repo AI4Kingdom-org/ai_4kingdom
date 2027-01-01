@@ -10,6 +10,7 @@ import { canManageUpload, requireUploadTarget } from './identity/uploadPermissio
 import { GET as getPermissions } from '@/app/api/admin/permissions/route';
 import { GET as getUnits } from '@/app/api/admin/sunday-guide-units/route';
 import { GET as listDocuments } from '@/app/api/sunday-guide/documents/route';
+import { GET as listPublicDocuments } from '@/app/api/sunday-guide/public-documents/route';
 import { POST as chat } from '@/app/api/chat/route';
 import { POST as processDocument } from '@/app/api/sunday-guide/process-document/route';
 import { POST as promoVideo } from '@/app/api/sunday-guide/promo-video/route';
@@ -122,6 +123,19 @@ test('the public sermon list hides uploader and library ids', async () => {
   assert.deepEqual(seen(await list()), [['f2', '-', undefined], ['f1', '-', undefined]]);
   assert.deepEqual(seen(await list('42')), [['f2', '-', undefined], ['f1', '42', undefined]]);
   assert.deepEqual(seen(await list('1')), [['f2', '43', 'vs_x'], ['f1', '42', 'vs_x']]);
+});
+
+test('the cacheable article list only carries public fields', async () => {
+  items = [
+    { assistantId: 'a', vectorStoreId: 'vs_x', fileId: 'f1', userId: '42', fileName: 'new', summary: 's', Timestamp: '2026-01-02' },
+    { assistantId: 'a', vectorStoreId: 'vs_x', fileId: 'f1', userId: '42', fileName: 'old', Timestamp: '2026-01-01' },
+  ];
+  const res = await listPublicDocuments();
+  assert.match(res.headers.get('cache-control')!, /s-maxage=300/);
+  assert.deepEqual((await res.json()).records, [{ fileId: 'f1', fileName: 'new', createdAt: '2026-01-02' }]);
+
+  items = [];
+  assert.equal((await listPublicDocuments()).headers.get('cache-control'), 'no-store');
 });
 
 test('video generation stops when the member has no credits left', async () => {

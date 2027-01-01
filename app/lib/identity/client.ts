@@ -110,10 +110,17 @@ export async function getIdentityId(): Promise<string | null> {
   return g?.id ?? null;
 }
 
-function isOwnApiRequest(url: string): boolean {
+// 伺服器端不看身分的公開讀取：不必等登入確認（WordPress 慢時要等上好幾秒）
+function isPublicRead(pathname: string, method: string): boolean {
+  return method === 'GET'
+    && (pathname === '/api/sunday-guide/public-documents' || /^\/api\/sunday-guide\/content\/[^/]+$/.test(pathname));
+}
+
+function isOwnApiRequest(url: string, method: string): boolean {
   try {
     const u = new URL(url, window.location.href);
-    return u.origin === window.location.origin && u.pathname.startsWith('/api/') && u.pathname !== GUEST_ENDPOINT;
+    return u.origin === window.location.origin && u.pathname.startsWith('/api/')
+      && u.pathname !== GUEST_ENDPOINT && !isPublicRead(u.pathname, method);
   } catch {
     return false;
   }
@@ -128,7 +135,8 @@ export function installIdentityFetch() {
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!isOwnApiRequest(url)) return nativeFetch(input, init);
+    const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    if (!isOwnApiRequest(url, method)) return nativeFetch(input, init);
 
     const extra = await identityHeaders(nativeFetch);
     if (input instanceof Request) {
