@@ -8,7 +8,12 @@ import { POST as chat } from '@/app/api/chat/route';
 
 let events: Record<string, unknown>[] = [];
 let sent: any = null;
-mock.method(DynamoDBDocumentClient.prototype, 'send', async () => ({}));
+let sermonPages: any[] = [];
+mock.method(DynamoDBDocumentClient.prototype, 'send', async ({ input }: any) => {
+  if (input.FilterExpression !== 'fileId = :fid' || input.ExpressionAttributeValues[':aid'] !== ASSISTANT_IDS.SUNDAY_GUIDE) return {};
+  const page = input.ExclusiveStartKey?.page ?? 0;
+  return { Items: sermonPages[page], LastEvaluatedKey: page + 1 < sermonPages.length ? { page: page + 1 } : undefined };
+});
 mock.method(globalThis, 'fetch', async (url: any, init: any) => {
   if (String(url).endsWith('/conversations')) return Response.json({ id: 'conv_test' });
   sent = JSON.parse(init.body);
@@ -16,7 +21,7 @@ mock.method(globalThis, 'fetch', async (url: any, init: any) => {
     headers: { 'Content-Type': 'text/event-stream' },
   });
 });
-beforeEach(() => { events = []; sent = null; });
+beforeEach(() => { events = []; sent = null; sermonPages = []; });
 
 const text = (delta: string) => ({ type: 'response.output_text.delta', delta });
 const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15 };
@@ -24,13 +29,14 @@ const incomplete = (reason: string) => ({
   type: 'response.incomplete', response: { id: 'r', status: 'incomplete', incomplete_details: { reason }, usage },
 });
 
-async function ask(assistantId: string = ASSISTANT_IDS.ZHIMING_YUAN) {
+async function ask(assistantId: string = ASSISTANT_IDS.ZHIMING_YUAN, selected = {}) {
   const res = await chat(new Request('http://localhost/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-a4k-guest': issueGuestToken().token },
     body: JSON.stringify({
       message: '信仰的核心是什么？',
       config: { type: 'zhiming-yuan', assistantId, vectorStoreId: VECTOR_STORE_IDS.ZHIMING_YUAN, stream: true },
+      ...selected,
     }),
   }));
   assert.equal(res.status, 200);
@@ -75,4 +81,19 @@ test('an empty or filtered answer is still reported as failed', async () => {
   assert.ok((await ask()).names.includes('thread.run.failed'));
   events = [text('前半段'), incomplete('content_filter')];
   assert.ok((await ask()).names.includes('thread.run.failed'));
+});
+
+test('chat searches only the selected sermon, even when its record is on a later page', async () => {
+  const selected = { unitId: 'zhiming-yuan', fileId: 'file-090' };
+  sermonPages = [[], [], [{ assistantId: ASSISTANT_IDS.SUNDAY_GUIDE, unitId: 'zhiming-yuan' }]];
+  await ask(undefined, selected);
+  assert.deepEqual(sent.tools[0].filters, { key: 'sgFileId', type: 'eq', value: 'file-090' });
+
+  // 別的單位的講章、或找不到的講章：不限縮
+  sermonPages = [[], [{ assistantId: ASSISTANT_IDS.SUNDAY_GUIDE, unitId: 'agape' }]];
+  await ask(undefined, selected);
+  assert.equal(sent.tools[0].filters, undefined);
+  sermonPages = [[], []];
+  await ask(undefined, selected);
+  assert.equal(sent.tools[0].filters, undefined);
 });

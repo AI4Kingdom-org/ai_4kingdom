@@ -1,4 +1,4 @@
-import { DynamoDBDocumentClient, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, type QueryCommandOutput } from "@aws-sdk/lib-dynamodb";
 import { NextResponse } from 'next/server';
 import { getConcernLabel } from '../../types/homeschool';
 import { getRequestIdentity, unauthorized } from '../../lib/identity/server';
@@ -262,15 +262,22 @@ export async function POST(request: Request) {
         const doc = await getDocClient();
         const table = process.env.NEXT_PUBLIC_SUNDAY_GUIDE_TABLE || 'SundayGuide';
         for (const aid of candidateAssistantIds) {
-          // 不能用 Limit：DynamoDB 的 Limit 是「套 FilterExpression 前」的讀取上限，
-          // 加 Limit:1 只會讀分區第一筆再過濾，通常過濾不到；分區筆數小，整區掃即可。
-          const q = await doc.send(new QueryCommand({
-            TableName: table,
-            KeyConditionExpression: 'assistantId = :aid',
-            FilterExpression: 'fileId = :fid',
-            ExpressionAttributeValues: { ':aid': aid, ':fid': fileId },
-          }));
-          const rec = q.Items?.[0];
+          // DynamoDB 每頁最多讀 1MB，而且是「套 FilterExpression 前」計算；分區有好幾頁，
+          // 必須翻到找到為止，只看第一頁會漏掉大部分講章而誤搜整庫。同理不能用 Limit。
+          let rec: Record<string, any> | undefined;
+          let lastKey: Record<string, any> | undefined;
+          do {
+            const q: QueryCommandOutput = await doc.send(new QueryCommand({
+              TableName: table,
+              KeyConditionExpression: 'assistantId = :aid',
+              FilterExpression: 'fileId = :fid',
+              ProjectionExpression: 'assistantId, unitId',
+              ExpressionAttributeValues: { ':aid': aid, ':fid': fileId },
+              ExclusiveStartKey: lastKey,
+            }));
+            rec = q.Items?.[0];
+            lastKey = q.LastEvaluatedKey;
+          } while (!rec && lastKey);
           if (!rec) continue;
           // 只有當「該講章生成內容所在的單位向量庫」== 本對話實際檢索的向量庫時才限縮，
           // 否則過濾會套用在沒有這些檔案的庫上，導致檢索不到（例如 jian-zhu 對話目前指向
