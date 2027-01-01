@@ -113,7 +113,7 @@ export async function getIdentityId(): Promise<string | null> {
 // 伺服器端不看身分的公開讀取：不必等登入確認（WordPress 慢時要等上好幾秒）
 function isPublicRead(pathname: string, method: string): boolean {
   return method === 'GET'
-    && (pathname === '/api/sunday-guide/public-documents' || /^\/api\/sunday-guide\/content\/[^/]+$/.test(pathname));
+    && /^\/api\/sunday-guide\/(public-documents|content)\/[^/]+$/.test(pathname);
 }
 
 function isOwnApiRequest(url: string, method: string): boolean {

@@ -2,20 +2,15 @@
 
 import { useState, useEffect, useRef } from 'react';
 import SermonInputTabs from '../components/SermonInputTabs';
-import WithChat from '../components/layouts/WithChat';
 import UserIdDisplay from '../components/UserIdDisplay';
 import { useCredit } from '../contexts/CreditContext';
 import { useAuth } from '../contexts/AuthContext';
-import { useChat } from '../contexts/ChatContext';
-import ConversationList from '../components/ConversationList';
-import MessageList from '../components/Chat/MessageList';
-import ChatInput from '../components/Chat/ChatInput';
-import AIFloatingBubble from '../components/Chat/AIFloatingBubble';
+import SermonChat from '../components/Chat/SermonChat';
 import IframeAutoHeight from '../components/IframeAutoHeight';
+import { useSermonList } from '../utils/useSermonList';
 import { openAuthenticatedDownload } from '../utils/openAuthenticatedDownload';
 import ReactMarkdown from 'react-markdown';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
-import chatStyles from './navigator/chat.module.css';
 import { getSundayGuideUnitConfig } from '../config/constants';
 
 interface ProcessedContent {
@@ -27,17 +22,15 @@ interface ProcessedContent {
 
 type GuideMode = 'summary' | 'devotional' | 'bible' | null;
 
-function EastChristHomeContent() {
+export default function EastChristHomePage() {
   const eastUnit = getSundayGuideUnitConfig('eastChristHome');
   const { refreshUsage, hasInsufficientTokens, remainingCredits } = useCredit();
-  const { user, identityId } = useAuth();
-  // 訪客也能使用聊天：對話紀錄以身分 id（會員 userId／訪客 guest id）為 key
-  const chatUserId = user?.user_id || identityId;
+  const { user } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [uploadTime, setUploadTime] = useState<string>('');
   const [isUploadDisabled, setIsUploadDisabled] = useState(false);
-  const [allFiles, setAllFiles] = useState<Array<{ fileName: string; sermonTitle?: string | null; uploadDate: string; fileId: string; uploaderId?: string }>>([]);
+  const { allFiles, setAllFiles, listLoading, refresh } = useSermonList('eastChristHome');
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingFileId, setEditingFileId] = useState<string | null>(null);
@@ -56,17 +49,8 @@ function EastChristHomeContent() {
   const [navFileName, setNavFileName] = useState<string>('');
   const [navUploadTime, setNavUploadTime] = useState<string>('');
   const [pdfLoading, setPdfLoading] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-
-  const {
-    messages, currentThreadId, setCurrentThreadId, sendMessage,
-    isLoading: chatLoading, error: chatError, setError: setChatError,
-    setMessages, loadChatHistory,
-  } = useChat();
-  const shouldLoadHistory = useRef(false);
 
   useEffect(() => {
     fetch('/api/admin/sunday-guide-units')
@@ -79,20 +63,6 @@ function EastChristHomeContent() {
 
   useEffect(() => { setIsUploadDisabled(remainingCredits <= 0); }, [remainingCredits, hasInsufficientTokens]);
   useEffect(() => { localStorage.setItem('currentUnitId', 'eastChristHome'); }, []);
-
-  useEffect(() => {
-    if (chatError) {
-      const t = setTimeout(() => setChatError(''), 8000);
-      return () => clearTimeout(t);
-    }
-  }, [chatError, setChatError]);
-
-  useEffect(() => {
-    if (currentThreadId && chatUserId && shouldLoadHistory.current) {
-      shouldLoadHistory.current = false;
-      loadChatHistory(chatUserId);
-    }
-  }, [currentThreadId]);
 
   useEffect(() => {
     if (allFiles.length === 0) return;
@@ -109,26 +79,8 @@ function EastChristHomeContent() {
   }, [allFiles]);
 
   const fetchAllFileRecords = async () => {
-    try {
-      const res = await fetch(`/api/sunday-guide/documents?unitId=eastChristHome&allUsers=true`);
-      if (!res.ok) throw new Error('獲取文件記錄失敗');
-      const data = await res.json();
-      if (data.success && data.records) {
-        const sorted = data.records.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setAllFiles(sorted.map((rec: any) => ({
-          fileName: rec.fileName || '未命名文件',
-          sermonTitle: rec.sermonTitle || null,
-          uploadDate: new Date(rec.createdAt).toLocaleDateString('zh-TW'),
-          fileId: rec.fileId || '',
-          uploaderId: rec.userId || '未知',
-        })));
-        setCurrentPage(1);
-      } else {
-        setAllFiles([]);
-      }
-    } catch {
-      setAllFiles([]);
-    }
+    await refresh();
+    setCurrentPage(1);
   };
 
   const handleDelete = async (fileId: string, uploaderId?: string) => {
@@ -188,8 +140,6 @@ function EastChristHomeContent() {
     }
   };
 
-  useEffect(() => { fetchAllFileRecords(); }, [user]);
-
   const handleFileProcessed = async (_content: ProcessedContent) => {
     setIsProcessing(false);
     await fetchAllFileRecords();
@@ -216,19 +166,6 @@ function EastChristHomeContent() {
     }
   };
 
-  const handleCreateNewThread = () => { setCurrentThreadId(null); setMessages([]); };
-  const handleSelectThread = (threadId: string) => {
-    if (threadId === currentThreadId) return;
-    shouldLoadHistory.current = true;
-    setChatError('');
-    setMessages([]);
-    setCurrentThreadId(threadId);
-    setSidebarOpen(false);
-  };
-  const handleSendMessage = async (message: string) => {
-    await sendMessage(message);
-    window.dispatchEvent(new CustomEvent('refreshConversations'));
-  };
   const handleModeSelect = async (mode: GuideMode) => {
     if (!selectedFileId) return;
     setSelectedMode(mode);
@@ -293,7 +230,7 @@ function EastChristHomeContent() {
       <div className={styles.mainLayout}>
         <aside className={styles.docsSection}>
           <h4 className={styles.docsSectionTitle}>📚 文档列表<span className={styles.docsSectionHint}>— 选择一份讲章</span></h4>
-          {recentFiles.length === 0 ? <div className={styles.noDocs}>暂无文档</div> : (
+          {recentFiles.length === 0 ? <div className={styles.noDocs}>{listLoading ? '加载中...' : '暂无文档'}</div> : (
             <>
               <ul className={styles.docsListScrollable}>
                 {recentFiles.map((file, idx) => (
@@ -335,7 +272,7 @@ function EastChristHomeContent() {
             <button className={`${styles.modeButton} ${selectedMode === 'devotional' ? styles.active : ''}`} onClick={() => handleModeSelect('devotional')} disabled={!selectedFileId}>每日灵修</button>
             <button className={`${styles.modeButton} ${selectedMode === 'bible' ? styles.active : ''}`} onClick={() => handleModeSelect('bible')} disabled={!selectedFileId}>查经指引</button>
           </div>
-          {allFiles.length === 0 && <div style={{ fontSize: '14px', color: '#ff6b6b', textAlign: 'center', padding: '12px', background: '#fff5f5', borderRadius: '8px', border: '1px solid #ffebee' }}>目前尚无可用文件</div>}
+          {!listLoading && allFiles.length === 0 && <div style={{ fontSize: '14px', color: '#ff6b6b', textAlign: 'center', padding: '12px', background: '#fff5f5', borderRadius: '8px', border: '1px solid #ffebee' }}>目前尚无可用文件</div>}
           <div className={styles.contentWrapper}>
             {sermonContent ? (
               <div className={`${styles.contentArea} ${styles.hasContent}`}>{renderNavContent()}</div>
@@ -346,41 +283,9 @@ function EastChristHomeContent() {
         </div>
       </div>
 
-      {/* ── Floating chat bubble + panel ── */}
-      {chatUserId && (
-        <>
-          <div className={`${chatStyles.floatingPanel}${chatOpen ? ' ' + chatStyles.panelOpen : ''}`}>
-            <div className={chatStyles.panelHeader}>
-              <span className={chatStyles.panelTitle}>基督徒之家 AI 助手</span>
-              <button className={chatStyles.panelClose} onClick={() => setChatOpen(false)}>✕</button>
-            </div>
-            <div className={chatStyles.chatWrapper}>
-              <div className={`${chatStyles.sidebar}${sidebarOpen ? ' ' + chatStyles.sidebarOpen : ''}`}>
-                <button className={chatStyles.sidebarToggle} onClick={() => setSidebarOpen(v => !v)}>
-                  <span>📋 對話記錄</span><span>{sidebarOpen ? '▲' : '▼'}</span>
-                </button>
-                <ConversationList userId={chatUserId} type="east-christ-home" currentThreadId={currentThreadId}
-                  onSelectThread={handleSelectThread} isCreating={false} onCreateNewThread={handleCreateNewThread} sidebarMode={true} />
-              </div>
-              <div className={chatStyles.main}>
-                <MessageList messages={messages} isLoading={chatLoading} />
-                {chatError && <div style={{ color: '#f55', padding: '6px 16px', background: '#3a0000' }}>{chatError}</div>}
-                <ChatInput onSend={handleSendMessage} isLoading={chatLoading} />
-              </div>
-            </div>
-          </div>
-          <AIFloatingBubble open={chatOpen} onToggle={() => { setChatOpen(v => !v); setSidebarOpen(false); }} />
-        </>
-      )}
+      {/* 聊天需要身分，登入確認完才出現；講章閱讀不必等 */}
+      <SermonChat chatType="east-christ-home" title="基督徒之家 AI 助手" />
       <IframeAutoHeight />
     </div>
-  );
-}
-
-export default function EastChristHomePage() {
-  return (
-    <WithChat chatType="east-christ-home">
-      <EastChristHomeContent />
-    </WithChat>
   );
 }
