@@ -48,6 +48,8 @@ test('sermon-template assistants answer briefly in chat; others are unchanged', 
   assert.ok(names.includes('thread.run.completed'));
   assert.equal(sent.max_output_tokens, 1000);
   assert.match(sent.instructions, /Sermon Prompt[\s\S]*【聊天回答方式】/);
+  // 少了這句，模型會跳過講章直接回答（2027-01-01 上線後才發現）
+  assert.match(sent.instructions, /先用 file_search 检索/);
   for (const id of [ASSISTANT_IDS.SUNDAY_GUIDE, ASSISTANT_IDS.AGAPE_CHURCH, ASSISTANT_IDS.EAST_CHRIST_HOME, ASSISTANT_IDS.CFSC_CHURCH]) {
     await ask(id);
     assert.equal(sent.max_output_tokens, 1000);
