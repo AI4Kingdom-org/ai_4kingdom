@@ -4,7 +4,6 @@ import { useState, useEffect, useRef } from 'react';
 import WithChat from '../components/layouts/WithChat';
 import { useAuth } from '../contexts/AuthContext';
 import { useChat } from '../contexts/ChatContext';
-import { useCredit } from '../contexts/CreditContext';
 import ConversationList from '../components/ConversationList';
 import MessageList from '../components/Chat/MessageList';
 import ChatInput from '../components/Chat/ChatInput';
@@ -110,27 +109,10 @@ const INTRO =
   '今天想从哪里开始呢？';
 
 // ─────────────────────────────────────────────────────────────────
-function ZhimingYuanContent() {
+function ZhimingChat() {
   const { user, identityId } = useAuth();
   // 訪客也能使用聊天：對話紀錄以身分 id（會員 userId／訪客 guest id）為 key
   const chatUserId = user?.user_id || identityId;
-  const { refreshUsage } = useCredit();
-
-  // ── Document list ─────────────────────────────────────────────
-  const [allFiles, setAllFiles] = useState<FileRecord[]>([]);
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const filesPerPage = 10;
-  const totalPages = Math.ceil(allFiles.length / filesPerPage);
-  const pagedFiles = allFiles.slice((currentPage - 1) * filesPerPage, currentPage * filesPerPage);
-
-  // ── Navigator (content panel) ─────────────────────────────────
-  const [selectedMode, setSelectedMode] = useState<GuideMode>(null);
-  const [sermonContent, setSermonContent] = useState<string | null>(null);
-  const [navLoading, setNavLoading] = useState(false);
-  const [navFileName, setNavFileName] = useState('');
-  const [navUploadTime, setNavUploadTime] = useState('');
-  const contentRef = useRef<HTMLDivElement>(null);
 
   // ── Floating chat widget ──────────────────────────────────────
   const [chatOpen, setChatOpen] = useState(false);
@@ -167,6 +149,96 @@ function ZhimingYuanContent() {
     }
   }, [currentThreadId]);
 
+  // ── Chat callbacks ────────────────────────────────────────────
+  const handleCreateNewThread = () => {
+    setCurrentThreadId(null);
+    setMessages([]);
+    setIntro(INTRO);
+  };
+
+  const handleSelectThread = (threadId: string) => {
+    if (threadId === currentThreadId) return;
+    shouldLoadHistory.current = true;
+    setChatError('');
+    setMessages([]);
+    setIntro(null);
+    setCurrentThreadId(threadId);
+    setSidebarOpen(false);
+  };
+
+  const handleSendMessage = async (message: string) => {
+    await sendMessage(message);
+    window.dispatchEvent(new CustomEvent('refreshConversations'));
+  };
+
+  if (!chatUserId) return null;
+
+  return (
+    <>
+      {/* Chat panel */}
+      <div className={`${chatStyles.floatingPanel}${chatOpen ? ' ' + chatStyles.panelOpen : ''}`}>
+        <div className={chatStyles.panelHeader}>
+          <span className={chatStyles.panelTitle}>遠志明耶穌頌 AI 助手</span>
+          <button className={chatStyles.panelClose} onClick={() => setChatOpen(false)}>✕</button>
+        </div>
+        <div className={chatStyles.chatWrapper}>
+          <div className={`${chatStyles.sidebar}${sidebarOpen ? ' ' + chatStyles.sidebarOpen : ''}`}>
+            <button
+              className={chatStyles.sidebarToggle}
+              onClick={() => setSidebarOpen(v => !v)}
+            >
+              <span>📋 對話記錄</span>
+              <span>{sidebarOpen ? '▲' : '▼'}</span>
+            </button>
+            <ConversationList
+              userId={chatUserId}
+              type="zhiming-yuan"
+              currentThreadId={currentThreadId}
+              onSelectThread={handleSelectThread}
+              isCreating={false}
+              onCreateNewThread={handleCreateNewThread}
+              sidebarMode={true}
+            />
+          </div>
+          <div className={chatStyles.main}>
+            <MessageList messages={intro ? [{ sender: 'bot', text: intro }, ...messages] : messages} isLoading={chatLoading} />
+            {chatError && (
+              <div style={{ color: '#f55', padding: '6px 16px', background: '#3a0000' }}>
+                {chatError}
+              </div>
+            )}
+            <ChatInput onSend={handleSendMessage} isLoading={chatLoading} />
+          </div>
+        </div>
+      </div>
+
+      {/* Bubble toggle button */}
+      <AIFloatingBubble
+        open={chatOpen}
+        onToggle={() => { setChatOpen(v => !v); setSidebarOpen(false); }}
+      />
+    </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+export default function ZhimingYuanPage() {
+  // ── Document list ─────────────────────────────────────────────
+  const [allFiles, setAllFiles] = useState<FileRecord[]>([]);
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const filesPerPage = 10;
+  const totalPages = Math.ceil(allFiles.length / filesPerPage);
+  const pagedFiles = allFiles.slice((currentPage - 1) * filesPerPage, currentPage * filesPerPage);
+
+  // ── Navigator (content panel) ─────────────────────────────────
+  const [selectedMode, setSelectedMode] = useState<GuideMode>(null);
+  const [sermonContent, setSermonContent] = useState<string | null>(null);
+  const [navLoading, setNavLoading] = useState(false);
+  const [navFileName, setNavFileName] = useState('');
+  const [navUploadTime, setNavUploadTime] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
+
   // ── Restore selected file from localStorage once list loads ──
   useEffect(() => {
     if (allFiles.length === 0) return;
@@ -183,7 +255,7 @@ function ZhimingYuanContent() {
   // ── Fetch document list from DynamoDB (unitId=zhiming-yuan) ───
   const fetchAllFileRecords = async () => {
     try {
-      const res = await fetch('/api/sunday-guide/documents?unitId=zhiming-yuan&allUsers=true');
+      const res = await fetch('/api/sunday-guide/public-documents');
       if (!res.ok) throw new Error('獲取文件記錄失敗');
       const data = await res.json();
       if (data.success && data.records) {
@@ -206,7 +278,7 @@ function ZhimingYuanContent() {
     }
   };
 
-  useEffect(() => { fetchAllFileRecords(); }, [user]);
+  useEffect(() => { fetchAllFileRecords(); }, []);
 
   // ── Select file ───────────────────────────────────────────────
   const handleSelectFile = (fileId: string) => {
@@ -233,9 +305,8 @@ function ZhimingYuanContent() {
     setSelectedMode(mode);
     setNavLoading(true);
     try {
-      const userId = user?.user_id || '';
       // ZHIMING_CONTENT_ASSISTANT = SUNDAY_GUIDE: batch wrote records under this ID
-      const url = `/api/sunday-guide/content/${ZHIMING_CONTENT_ASSISTANT}?type=${mode}&userId=${encodeURIComponent(userId)}&fileId=${encodeURIComponent(selectedFileId)}`;
+      const url = `/api/sunday-guide/content/${ZHIMING_CONTENT_ASSISTANT}?type=${mode}&fileId=${encodeURIComponent(selectedFileId)}`;
       const res = await fetch(url);
       if (res.status === 202) {
         const d = await res.json().catch(() => ({}));
@@ -249,7 +320,6 @@ function ZhimingYuanContent() {
       }
       const data = await res.json();
       setSermonContent(stripCitations(data.content || ''));
-      await refreshUsage();
     } catch (e) {
       console.error(e);
       alert(e instanceof Error ? e.message : '請稍後重試');
@@ -257,28 +327,6 @@ function ZhimingYuanContent() {
     } finally {
       setNavLoading(false);
     }
-  };
-
-  // ── Chat callbacks ────────────────────────────────────────────
-  const handleCreateNewThread = () => {
-    setCurrentThreadId(null);
-    setMessages([]);
-    setIntro(INTRO);
-  };
-
-  const handleSelectThread = (threadId: string) => {
-    if (threadId === currentThreadId) return;
-    shouldLoadHistory.current = true;
-    setChatError('');
-    setMessages([]);
-    setIntro(null);
-    setCurrentThreadId(threadId);
-    setSidebarOpen(false);
-  };
-
-  const handleSendMessage = async (message: string) => {
-    await sendMessage(message);
-    window.dispatchEvent(new CustomEvent('refreshConversations'));
   };
 
   // ── Render content panel ──────────────────────────────────────
@@ -416,63 +464,11 @@ function ZhimingYuanContent() {
 
       </div>
 
-      {/* ── Floating chat bubble + panel ── */}
-      {chatUserId && (
-        <>
-          {/* Chat panel */}
-          <div className={`${chatStyles.floatingPanel}${chatOpen ? ' ' + chatStyles.panelOpen : ''}`}>
-            <div className={chatStyles.panelHeader}>
-              <span className={chatStyles.panelTitle}>遠志明耶穌頌 AI 助手</span>
-              <button className={chatStyles.panelClose} onClick={() => setChatOpen(false)}>✕</button>
-            </div>
-            <div className={chatStyles.chatWrapper}>
-              <div className={`${chatStyles.sidebar}${sidebarOpen ? ' ' + chatStyles.sidebarOpen : ''}`}>
-                <button
-                  className={chatStyles.sidebarToggle}
-                  onClick={() => setSidebarOpen(v => !v)}
-                >
-                  <span>📋 對話記錄</span>
-                  <span>{sidebarOpen ? '▲' : '▼'}</span>
-                </button>
-                <ConversationList
-                  userId={chatUserId}
-                  type="zhiming-yuan"
-                  currentThreadId={currentThreadId}
-                  onSelectThread={handleSelectThread}
-                  isCreating={false}
-                  onCreateNewThread={handleCreateNewThread}
-                  sidebarMode={true}
-                />
-              </div>
-              <div className={chatStyles.main}>
-                <MessageList messages={intro ? [{ sender: 'bot', text: intro }, ...messages] : messages} isLoading={chatLoading} />
-                {chatError && (
-                  <div style={{ color: '#f55', padding: '6px 16px', background: '#3a0000' }}>
-                    {chatError}
-                  </div>
-                )}
-                <ChatInput onSend={handleSendMessage} isLoading={chatLoading} />
-              </div>
-            </div>
-          </div>
-
-          {/* Bubble toggle button */}
-          <AIFloatingBubble
-            open={chatOpen}
-            onToggle={() => { setChatOpen(v => !v); setSidebarOpen(false); }}
-          />
-        </>
-      )}
+      {/* 聊天需要身分，登入確認完才出現；文章閱讀不必等 */}
+      <WithChat chatType="zhiming-yuan">
+        <ZhimingChat />
+      </WithChat>
       <IframeAutoHeight />
     </div>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────────
-export default function ZhimingYuanPage() {
-  return (
-    <WithChat chatType="zhiming-yuan">
-      <ZhimingYuanContent />
-    </WithChat>
   );
 }

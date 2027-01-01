@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createDynamoDBClient } from '../../../../utils/dynamodb';
-import { ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 
 const SUNDAY_GUIDE_TABLE = process.env.NEXT_PUBLIC_SUNDAY_GUIDE_TABLE || 'SundayGuide';
 
@@ -27,41 +27,41 @@ export async function GET(
     
     const docClient = await createDynamoDBClient();
     
-    let scanFilterExpression: string;
-    let scanExpressionAttributeValues: Record<string, any>;
+    let filterExpression: string | undefined;
+    let expressionAttributeValues: Record<string, any>;
 
     if (fileId) {
       // 如果提供了 fileId，根據 fileId 查詢特定檔案
-      scanFilterExpression = 'assistantId = :assistantId AND fileId = :fileId';
-      scanExpressionAttributeValues = {
+      filterExpression = 'fileId = :fileId';
+      expressionAttributeValues = {
         ':assistantId': assistantId,
         ':fileId': fileId
       };
     } else if (userId) {
       // 如果只提供了 userId，查詢該用戶最新的檔案
-      scanFilterExpression = 'assistantId = :assistantId AND (userId = :userId OR UserId = :userId)';
-      scanExpressionAttributeValues = {
+      filterExpression = '(userId = :userId OR UserId = :userId)';
+      expressionAttributeValues = {
         ':assistantId': assistantId,
         ':userId': userId
       };
     } else {
       // 沒有特定條件，查詢所有檔案
-      scanFilterExpression = 'assistantId = :assistantId';
-      scanExpressionAttributeValues = {
+      expressionAttributeValues = {
         ':assistantId': assistantId
       };
     }
 
-    // 分頁掃描，避免只拿到 DynamoDB 首頁 1MB 資料導致找不到記錄
+    // 只查這個助手的分區（不掃整張表）；仍需分頁，避免只拿到 DynamoDB 首頁 1MB 資料導致找不到記錄
     let items: any[] = [];
     let lastEvaluatedKey: any = undefined;
     let scanPages = 0;
     const MAX_SCAN_PAGES = 50;
     do {
-      const result = await docClient.send(new ScanCommand({
+      const result = await docClient.send(new QueryCommand({
         TableName: SUNDAY_GUIDE_TABLE,
-        FilterExpression: scanFilterExpression,
-        ExpressionAttributeValues: scanExpressionAttributeValues,
+        KeyConditionExpression: 'assistantId = :assistantId',
+        FilterExpression: filterExpression,
+        ExpressionAttributeValues: expressionAttributeValues,
         ExclusiveStartKey: lastEvaluatedKey
       }));
       items = items.concat(result.Items || []);

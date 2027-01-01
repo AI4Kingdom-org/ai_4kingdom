@@ -1,6 +1,6 @@
 "use client";
 
-import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { useAuth } from './contexts/AuthContext';
 import WithChat from './components/layouts/WithChat';
 import Chat from './components/Chat/Chat';
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -26,35 +26,33 @@ export default function Home() {
 
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <WithChat>
-          <main style={{ 
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            display: 'flex',
-            flexDirection: 'column'
-          }}>
-            <div style={{ flex: 1, display: 'flex' }}>
-              <ChatProvider initialConfig={{
-                type: CHAT_TYPES.GENERAL,
-                assistantId: ASSISTANT_IDS.GENERAL,
-                vectorStoreId: VECTOR_STORE_IDS.GENERAL,
-                userId: chatUserId
-              }}>
-                <Chat
-                  type={CHAT_TYPES.GENERAL}
-                  assistantId={ASSISTANT_IDS.GENERAL}
-                  vectorStoreId={VECTOR_STORE_IDS.GENERAL}
-                  userId={chatUserId}
-                />
-              </ChatProvider>
-            </div>
-          </main>
-        </WithChat>
-      </AuthProvider>
+      <WithChat>
+        <main style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          display: 'flex',
+          flexDirection: 'column'
+        }}>
+          <div style={{ flex: 1, display: 'flex' }}>
+            <ChatProvider initialConfig={{
+              type: CHAT_TYPES.GENERAL,
+              assistantId: ASSISTANT_IDS.GENERAL,
+              vectorStoreId: VECTOR_STORE_IDS.GENERAL,
+              userId: chatUserId
+            }}>
+              <Chat
+                type={CHAT_TYPES.GENERAL}
+                assistantId={ASSISTANT_IDS.GENERAL}
+                vectorStoreId={VECTOR_STORE_IDS.GENERAL}
+                userId={chatUserId}
+              />
+            </ChatProvider>
+          </div>
+        </main>
+      </WithChat>
     </ErrorBoundary>
   );
 }
