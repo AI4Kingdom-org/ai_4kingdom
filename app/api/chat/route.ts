@@ -246,9 +246,11 @@ export async function POST(request: Request) {
       ? CHAT_REPLY_STYLES[config.assistantId]
       : undefined;
 
-    // 使用者選了「全部文章」：搜尋該單位列表上的所有文章。unitId 來自前端，文件庫相符才採用
+    // 使用者選了「全部文章」：搜尋該單位列表上的所有文章。unitId 來自前端，文件庫相符才採用。
+    // 手機 App 不送 searchScope，沒帶 fileId 就是搜尋全部
+    const wantsAll = searchScope === 'all' || (searchScope === undefined && !fileId);
     let allScope: Awaited<ReturnType<typeof allArticlesScope>> | undefined;
-    if (searchScope === 'all' && ARTICLE_UNITS.includes(unitId) && getSundayGuideUnitConfig(unitId).vectorStoreId === config.vectorStoreId) {
+    if (wantsAll && ARTICLE_UNITS.includes(unitId) && getSundayGuideUnitConfig(unitId).vectorStoreId === config.vectorStoreId) {
       try {
         allScope = await allArticlesScope(unitId, typeof fileId === 'string' ? fileId : undefined);
       } catch (e) {

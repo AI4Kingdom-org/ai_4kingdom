@@ -114,6 +114,12 @@ test('searching all articles covers exactly the listed ones and names the select
   await ask(undefined, { unitId: 'zhiming-yuan', fileId: 'file-1', searchScope: 'article' });
   assert.equal(sent.tools[0].filters.type, 'eq');
   assert.doesNotMatch(sent.instructions, /搜索范围/);
+  // 手機 App 不送 searchScope：沒選文章就是搜尋全部，選了就只問那篇
+  await ask(undefined, { unitId: 'zhiming-yuan' });
+  assert.equal(sent.tools[0].filters.type, 'in');
+  assert.match(sent.instructions, /共 2 篇/);
+  await ask(undefined, { unitId: 'zhiming-yuan', fileId: 'file-1' });
+  assert.equal(sent.tools[0].filters.type, 'eq');
   await ask(undefined, { unitId: 'eastChristHome', fileId: 'file-1', searchScope: 'all' });
   assert.notEqual(sent.tools[0].filters?.type, 'in');
 });
