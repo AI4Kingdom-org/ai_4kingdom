@@ -5,7 +5,7 @@ import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
 import { ChatType } from '../config/chatTypes';
 import { useAuth } from '../contexts/AuthContext';
 import { getConcernLabel } from '../types/homeschool';
-import { sermonForChat } from '@/app/lib/selectedSermon';
+import { searchScopeForChat, sermonForChat } from '@/app/lib/selectedSermon';
 
 // 自訂事件總線，用於跨組件通信
 export const ChatEvents = {
@@ -386,6 +386,8 @@ export function ChatProvider({
 
         // 文档列表選定的講章；後端會驗證是否屬於本助手，屬於則把 RAG 檢索限縮到這篇，否則搜尋整庫。
         const selectedFileId = sermonForChat(sermonUnitId ?? unitId ?? 'default');
+        // 教會／牧者頁才有搜尋範圍切換（sermonUnitId 有值代表不是這些頁面）
+        const searchScope = !sermonUnitId && unitId ? searchScopeForChat(unitId) : undefined;
 
         // 若為 homeschool，在建立回應前構建標頭摘要
         let replyHeader = '';
@@ -458,7 +460,8 @@ export function ChatProvider({
                     stream: true // 啟用流式輸出
                 },
                 unitId,
-                fileId: selectedFileId
+                fileId: selectedFileId,
+                searchScope
             })
         });
 

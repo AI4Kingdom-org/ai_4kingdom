@@ -358,7 +358,7 @@ export default function CfscChurchPage() {
       </div>
 
       {/* 聊天需要身分，登入確認完才出現；講章閱讀不必等 */}
-      <SermonChat chatType="cfsc-church" title="CFSC Church AI 助手" />
+      <SermonChat chatType="cfsc-church" unitId="cfscChurch" title="CFSC Church AI 助手" />
       <IframeAutoHeight />
     </div>
   );

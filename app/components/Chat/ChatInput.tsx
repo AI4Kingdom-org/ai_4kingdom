@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import styles from './ChatInput.module.css';
 import { useChat } from '../../contexts/ChatContext';
 import GuestCreditNotice from '../GuestCreditNotice';
@@ -8,9 +8,12 @@ import GuestCreditNotice from '../GuestCreditNotice';
 interface ChatInputProps {
   onSend: (message: string) => Promise<void>;
   isLoading: boolean;
+  placeholder?: string;
+  /** 顯示在輸入框正上方 */
+  children?: ReactNode;
 }
 
-export default function ChatInput({ onSend, isLoading }: ChatInputProps) {
+export default function ChatInput({ onSend, isLoading, placeholder = '輸入消息...', children }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -49,6 +52,7 @@ export default function ChatInput({ onSend, isLoading }: ChatInputProps) {
   return (
     <>
     <GuestCreditNotice />
+    {children}
     <div className={styles.inputContainer}>
       <div className={styles.inputField}>
         <textarea
@@ -61,7 +65,7 @@ export default function ChatInput({ onSend, isLoading }: ChatInputProps) {
               handleSend();
             }
           }}
-          placeholder={isLoading ? '發送中...' : '輸入消息...'}
+          placeholder={isLoading ? '發送中...' : placeholder}
           disabled={isLoading}
           rows={2}
         />

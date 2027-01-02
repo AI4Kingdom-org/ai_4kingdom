@@ -10,7 +10,8 @@ import { ConversationAccessError, ensureConversation } from '../../lib/openai/co
 import { toTokenUsage, extractResponseText } from '../../lib/openai/responses';
 import { acquireConversationLock, releaseConversationLock } from '../../lib/openai/conversationLock';
 import { getSundayGuideUnitConfig, findUnitByAssistantId, VECTOR_STORE_IDS } from '../../config/constants';
-import { CHAT_REPLY_STYLES, DEFAULT_CHAT_MAX_OUTPUT_TOKENS } from '../../config/chatReplyStyles';
+import { allArticlesScope, ARTICLE_UNITS } from '../../lib/sunday-guide/articleList';
+import { ALL_ARTICLES_MAX_OUTPUT_TOKENS, CHAT_REPLY_STYLES, DEFAULT_CHAT_MAX_OUTPUT_TOKENS } from '../../config/chatReplyStyles';
 
 // Ensure dynamic behavior on Amplify/Next.js App Router
 export const dynamic = 'force-dynamic';
@@ -129,7 +130,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const { message, threadId, config, unitId, fileId } = requestBody;
+    const { message, threadId, config, unitId, fileId, searchScope } = requestBody;
 
     // 身分一律由簽章 token 判定，不再相信 body 裡的 userId
     const identity = getRequestIdentity(request);
@@ -244,14 +245,24 @@ export async function POST(request: Request) {
     const replyStyle = Object.hasOwn(CHAT_REPLY_STYLES, config.assistantId)
       ? CHAT_REPLY_STYLES[config.assistantId]
       : undefined;
-    const instructions = [profile.instructions, homeschoolChildContext, replyStyle?.instructions].filter(Boolean).join('\n\n') || undefined;
+
+    // 使用者選了「全部文章」：搜尋該單位列表上的所有文章。unitId 來自前端，文件庫相符才採用
+    let allScope: Awaited<ReturnType<typeof allArticlesScope>> | undefined;
+    if (searchScope === 'all' && ARTICLE_UNITS.includes(unitId) && getSundayGuideUnitConfig(unitId).vectorStoreId === config.vectorStoreId) {
+      try {
+        allScope = await allArticlesScope(unitId, typeof fileId === 'string' ? fileId : undefined);
+      } catch (e) {
+        console.warn('[WARN] 無法讀取文章列表，改為搜尋整庫:', e);
+      }
+    }
+    const instructions = [profile.instructions, homeschoolChildContext, replyStyle?.instructions, allScope?.instructions].filter(Boolean).join('\n\n') || undefined;
 
     // 若前端帶了選定的講章 fileId，且該記錄確實屬於本對話的單位/助手，就把 file_search 限縮到這篇；
     // 否則（沒選、或 fileId 是別頁殘留）維持搜尋整個單位向量庫。
     // 檢查對象包含：本對話的 assistantId + 該單位的專屬 assistantId（jian-zhu 用 SUNDAY_GUIDE 助手
     // 對話但記錄掛在 JIAN_ZHU；zhiming-yuan 舊記錄掛在 SUNDAY_GUIDE）。
     let scopedFileId: string | null = null;
-    if (fileId && typeof fileId === 'string') {
+    if (searchScope !== 'all' && fileId && typeof fileId === 'string') {
       const candidateAssistantIds = new Set<string>();
       if (config.assistantId) candidateAssistantIds.add(config.assistantId);
       if (unitId) {
@@ -307,6 +318,7 @@ export async function POST(request: Request) {
           // 限制檢索片段數以壓低 input token（預設約 20 段會把整段內容塞進上下文）
           max_num_results: 8,
           ...(scopedFileId ? { filters: { key: 'sgFileId', type: 'eq' as const, value: scopedFileId } } : {}),
+          ...(allScope?.filters ? { filters: allScope.filters } : {}),
         }
       : null;
 
@@ -315,7 +327,7 @@ export async function POST(request: Request) {
       ...(instructions ? { instructions } : {}),
       conversation: conversationId,
       input: [{ role: 'user' as const, content: String(message) }],
-      max_output_tokens: replyStyle?.maxOutputTokens ?? DEFAULT_CHAT_MAX_OUTPUT_TOKENS,
+      max_output_tokens: replyStyle?.maxOutputTokens ?? (allScope ? ALL_ARTICLES_MAX_OUTPUT_TOKENS : DEFAULT_CHAT_MAX_OUTPUT_TOKENS),
       // 對話問答不需要深度推理；gpt-5.6 預設 medium 會產生大量計費的推理 token，改用 low
       reasoning: { effort: 'low' as const },
       ...(fileSearchTool ? { tools: [fileSearchTool] } : {})

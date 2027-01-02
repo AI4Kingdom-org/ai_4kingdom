@@ -7,13 +7,15 @@ import { useChat } from '../../contexts/ChatContext';
 import type { ChatType } from '../../config/chatTypes';
 import ConversationList from '../ConversationList';
 import MessageList from './MessageList';
-import ChatInput from './ChatInput';
+import ScopedChatInput from './ScopedChatInput';
 import AIFloatingBubble from './AIFloatingBubble';
 import styles from './SermonChat.module.css';
 
 interface SermonChatProps {
   chatType: ChatType;
   title: string;
+  unitId: string;
+  allNoun?: string;
   /** 新對話最上方的問候語：只顯示在畫面上，不寫進對話紀錄 */
   intro?: string;
 }
@@ -29,7 +31,7 @@ export default function SermonChat(props: SermonChatProps) {
   );
 }
 
-function SermonChatPanel({ chatType, title, intro }: SermonChatProps) {
+function SermonChatPanel({ chatType, title, unitId, allNoun, intro }: SermonChatProps) {
   const { user, identityId } = useAuth();
   // 訪客也能使用聊天：對話紀錄以身分 id（會員 userId／訪客 guest id）為 key
   const chatUserId = user?.user_id || identityId;
@@ -108,7 +110,7 @@ function SermonChatPanel({ chatType, title, intro }: SermonChatProps) {
               isLoading={isLoading}
             />
             {error && <div style={{ color: '#f55', padding: '6px 16px', background: '#3a0000' }}>{error}</div>}
-            <ChatInput onSend={handleSendMessage} isLoading={isLoading} />
+            <ScopedChatInput onSend={handleSendMessage} isLoading={isLoading} unitId={unitId} allNoun={allNoun} />
           </div>
         </div>
       </div>

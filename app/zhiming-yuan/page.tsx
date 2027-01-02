@@ -341,7 +341,7 @@ export default function ZhimingYuanPage() {
       </div>
 
       {/* 聊天需要身分，登入確認完才出現；文章閱讀不必等 */}
-      <SermonChat chatType="zhiming-yuan" title="遠志明耶穌頌 AI 助手" intro={INTRO} />
+      <SermonChat chatType="zhiming-yuan" unitId="zhiming-yuan" title="遠志明耶穌頌 AI 助手" intro={INTRO} />
       <IframeAutoHeight />
     </div>
   );

@@ -53,3 +53,16 @@ test('still works when the browser blocks storage', () => {
   assert.equal(a.sermonForChat('agape'), 'file-1');
   assert.equal(a.lastSermonId('agape'), null);
 });
+
+test('search scope goes back to the article when another one is picked', () => {
+  const a = openTab();
+  assert.equal(a.searchScopeForChat('agape'), 'all'); // 還沒選任何一篇
+  a.rememberSermon('agape', 'file-1', '1');
+  assert.equal(a.searchScopeForChat('agape'), 'article');
+  a.setSearchScope('all');
+  a.rememberSermon('agape', 'file-1', '1'); // 列表重新載入，仍是同一篇
+  assert.equal(a.searchScopeForChat('agape'), 'all');
+  a.rememberSermon('agape', 'file-2', '2');
+  assert.equal(a.searchScopeForChat('agape'), 'article');
+  assert.equal(a.sermonNameForChat('agape'), '2');
+});

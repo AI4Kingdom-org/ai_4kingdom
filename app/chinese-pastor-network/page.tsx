@@ -268,7 +268,7 @@ export default function ChinesePastorNetworkPage() {
       </div>
 
       {/* 聊天需要身分，登入確認完才出現；講章閱讀不必等 */}
-      <SermonChat chatType="chinese-pastor-network" title="中文牧者網絡 AI 助手" />
+      <SermonChat chatType="chinese-pastor-network" unitId="chinesePastorNetwork" allNoun="資料" title="中文牧者網絡 AI 助手" />
       <IframeAutoHeight />
     </div>
   );

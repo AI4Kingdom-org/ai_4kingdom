@@ -9,7 +9,9 @@ import { POST as chat } from '@/app/api/chat/route';
 let events: Record<string, unknown>[] = [];
 let sent: any = null;
 let sermonPages: any[] = [];
+let articles: any[] = [];
 mock.method(DynamoDBDocumentClient.prototype, 'send', async ({ input }: any) => {
+  if (input.ExpressionAttributeValues?.[':unit']) return { Items: articles };
   if (input.FilterExpression !== 'fileId = :fid' || input.ExpressionAttributeValues[':aid'] !== ASSISTANT_IDS.SUNDAY_GUIDE) return {};
   const page = input.ExclusiveStartKey?.page ?? 0;
   return { Items: sermonPages[page], LastEvaluatedKey: page + 1 < sermonPages.length ? { page: page + 1 } : undefined };
@@ -96,4 +98,22 @@ test('chat searches only the selected sermon, even when its record is on a later
   sermonPages = [[], []];
   await ask(undefined, selected);
   assert.equal(sent.tools[0].filters, undefined);
+});
+
+test('searching all articles covers exactly the listed ones and names the selected one', async () => {
+  articles = [
+    { fileId: 'file-2', fileName: '002 爱是总纲.pdf', sermonTitle: '爱是总纲', Timestamp: '2' },
+    { fileId: 'file-1', fileName: '001 爱的本质.pdf', Timestamp: '1' },
+  ];
+  sermonPages = [[{ assistantId: ASSISTANT_IDS.SUNDAY_GUIDE, unitId: 'zhiming-yuan' }]];
+  await ask(undefined, { unitId: 'zhiming-yuan', fileId: 'file-1', searchScope: 'all' });
+  assert.deepEqual(sent.tools[0].filters, { key: 'sgFileId', type: 'in', value: ['file-2', 'file-1'] });
+  assert.match(sent.instructions, /选中的《001 爱的本质》[\s\S]*共 2 篇[\s\S]*001 爱的本质\n002 爱是总纲$/);
+
+  // 只問本篇時照舊；別的單位的文件庫不可套用
+  await ask(undefined, { unitId: 'zhiming-yuan', fileId: 'file-1', searchScope: 'article' });
+  assert.equal(sent.tools[0].filters.type, 'eq');
+  assert.doesNotMatch(sent.instructions, /搜索范围/);
+  await ask(undefined, { unitId: 'eastChristHome', fileId: 'file-1', searchScope: 'all' });
+  assert.notEqual(sent.tools[0].filters?.type, 'in');
 });
