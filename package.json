@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "test:security": "node --import tsx --test app/lib/security.test.ts",
-    "test:chat": "node --import tsx --test app/lib/chatReply.test.ts"
+    "test:chat": "node --import tsx --test app/lib/chatReply.test.ts",
+    "test:members": "node --import tsx --test app/lib/wpMembers.test.ts"
   },
   "dependencies": {
     "@aws-amplify/auth": "^6.7.0",
