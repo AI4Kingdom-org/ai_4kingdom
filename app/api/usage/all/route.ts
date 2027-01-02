@@ -7,8 +7,45 @@ import { TOKEN_LIMITS, TOKEN_TO_CREDIT_RATIO } from '@/app/config/plans';
 import { isNonMemberUsageKey } from '@/app/lib/credits';
 import { requireAdmin } from '@/app/lib/identity/admin';
 
-// 獲取用戶訂閱信息
-async function getUserSubscription(userId: string): Promise<Subscription> {
+interface UserProfile {
+  name: string | null;
+  email: string | null;
+  registered: string | null;
+}
+
+interface UserLookup {
+  subscription: Subscription;
+  profile: UserProfile;
+}
+
+const EMPTY_PROFILE: UserProfile = { name: null, email: null, registered: null };
+
+// 獲取用戶訂閱信息與基本資料（名稱、email、註冊日期）
+async function getUserLookup(userId: string): Promise<UserLookup> {
+  const data = await fetchUserFromWp(userId);
+  return {
+    subscription: data?.subscription ?? DEFAULT_SUBSCRIPTION,
+    profile: data?.user
+      ? {
+          name: data.user.name || null,
+          email: data.user.email || null,
+          registered: data.user.registered || null
+        }
+      : EMPTY_PROFILE
+  };
+}
+
+const DEFAULT_SUBSCRIPTION: Subscription = {
+  status: 'active',
+  type: 'free',
+  expiry: null,
+  plan_id: null,
+  roles: ['free_member']
+};
+
+async function fetchUserFromWp(
+  userId: string
+): Promise<{ subscription?: Subscription; user?: { name?: string; email?: string; registered?: string | null } } | null> {
   try {
     // 移除 credentials: 'include'，因為在伺服器端 API 中沒有瀏覽器 cookies
     const response = await fetch(
@@ -27,40 +64,19 @@ async function getUserSubscription(userId: string): Promise<Subscription> {
     );
 
     if (!response.ok) {
+      // 呼叫端會退回預設的免費訂閱
       console.error(`[ERROR] Failed to fetch subscription info for user ${userId}, status: ${response.status}`);
-      // 返回一個預設的免費訂閱，而不是 null
-      return {
-        status: 'active',
-        type: 'free',
-        expiry: null,
-        plan_id: null,
-        roles: ['free_member']
-      };
+      return null;
     }
 
     const data = await response.json();
     if (!data.subscription) {
       console.warn(`[WARN] No subscription info returned for user ${userId}, using default free subscription`);
-      // 如果沒有訂閱信息，返回一個預設的免費訂閱
-      return {
-        status: 'active',
-        type: 'free',
-        expiry: null,
-        plan_id: null,
-        roles: ['free_member']
-      };
     }
-    return data.subscription;
+    return data;
   } catch (error) {
     console.error(`[ERROR] 獲取用戶 ${userId} 訂閱信息失敗:`, error);
-    // 發生錯誤時，返回一個預設的免費訂閱，而不是 null
-    return {
-      status: 'active',
-      type: 'free',
-      expiry: null,
-      plan_id: null,
-      roles: ['free_member']
-    };
+    return null;
   }
 }
 
@@ -111,8 +127,8 @@ export async function GET(request: Request) {
       // 查找該用戶的當月使用記錄
       const userMonthlyData = monthlyUsageData.find(item => item.UserId === userId);
       
-      // 嘗試獲取用戶訂閱信息
-      const subscription = await getUserSubscription(userId);
+      // 嘗試獲取用戶訂閱信息與基本資料
+      const { subscription, profile } = await getUserLookup(userId);
       console.log('[DEBUG] User subscription for aggregated usage data:', {
         userId,
         status: subscription.status,
@@ -134,6 +150,9 @@ export async function GET(request: Request) {
       // 根據用戶訂閱類型計算 token 額度
       return {
         userId,
+        userName: profile.name,
+        email: profile.email,
+        registeredAt: profile.registered,
         totalTokens,
         promptTokens,
         completionTokens,

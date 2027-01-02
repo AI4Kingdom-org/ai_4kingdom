@@ -1,5 +1,8 @@
 .container {
-  max-width: 1200px;
+  /* 外層 main 是 flex 且 overflow:hidden；min-width:0 讓容器能縮，表格改在 .tableScroll 內橫捲 */
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin: 0 auto;
   padding: 20px;
   font-family: Arial, sans-serif;
@@ -12,14 +15,20 @@
   text-align: center;
 }
 
-.usersTable {
-  width: 100%;
-  border-collapse: collapse;
+/* 欄位多，窄螢幕時整張表橫向捲動，而不是把文字擠成一字一行 */
+.tableScroll {
+  overflow-x: auto;
   margin-top: 20px;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 }
 
+.usersTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
 .usersTable th {
+  white-space: nowrap;
   background-color: #f0f0f0;
   padding: 12px 15px;
   text-align: left;
@@ -197,6 +206,54 @@
 
 .userId {
   font-weight: bold;
+}
+
+.email {
+  white-space: nowrap;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.pagination button {
+  min-width: 36px;
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background-color: white;
+  color: #333;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.pagination button:hover:not(:disabled) {
+  background-color: #f0f0f0;
+}
+
+.pagination button:disabled {
+  color: #bbb;
+  cursor: not-allowed;
+}
+
+.pagination button.pageActive {
+  background-color: #2196F3;
+  border-color: #2196F3;
+  color: white;
+}
+
+.pageInfo {
+  margin-left: 8px;
+  font-size: 14px;
+  color: #666;
 }
 
 .dangerTokens {

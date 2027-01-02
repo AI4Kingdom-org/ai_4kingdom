@@ -7,6 +7,9 @@ import { TOKEN_LIMITS, TOKEN_TO_CREDIT_RATIO } from '../config/plans';
 
 interface UserUsage {
   userId: string;
+  userName: string | null;
+  email: string | null;
+  registeredAt: string | null;
   totalTokens: number;
   promptTokens: number;
   completionTokens: number;
@@ -20,6 +23,8 @@ interface UserUsage {
   remainingCredits: number;
 }
 
+const PAGE_SIZE = 20;
+
 export default function TokenManagementPage() {
   const [usageData, setUsageData] = useState<UserUsage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,8 +33,10 @@ export default function TokenManagementPage() {
   const [resetInProgress, setResetInProgress] = useState<string | null>(null);
   const [lastRefreshTime, setLastRefreshTime] = useState<Date | null>(null);
   const [bulkResetInProgress, setBulkResetInProgress] = useState(false);
-  const [sortField, setSortField] = useState<keyof UserUsage>('remainingTokens');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  // 預設依註冊日期由新到舊
+  const [sortField, setSortField] = useState<keyof UserUsage>('registeredAt');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1);
 
   // 獲取所有用戶的使用數據
   const fetchAllUsage = async () => {
@@ -172,24 +179,42 @@ export default function TokenManagementPage() {
       setSortField(field);
       setSortDirection('asc');
     }
+    setPage(1);
   };
 
-  // 根據用戶 ID 過濾數據，並根據排序條件排序
+  // 根據用戶 ID、名稱或 email 過濾數據，並根據排序條件排序
+  const keyword = filter.toLowerCase();
   const filteredData = usageData
-    .filter(user => user.userId.toLowerCase().includes(filter.toLowerCase()))
+    .filter(user =>
+      [user.userId, user.userName, user.email].some(
+        value => value?.toLowerCase().includes(keyword)
+      )
+    )
     .sort((a, b) => {
-      // 根據選定的欄位和方向進行排序
-      if (sortField === 'userId') {
-        return sortDirection === 'asc'
-          ? a.userId.localeCompare(b.userId)
-          : b.userId.localeCompare(a.userId);
-      } else {
-        // 數值欄位的排序
-        const aValue = a[sortField] as number;
-        const bValue = b[sortField] as number;
-        return sortDirection === 'asc' ? aValue - bValue : bValue - aValue;
-      }
+      const aValue = a[sortField];
+      const bValue = b[sortField];
+      // 空值一律排在最後
+      if (aValue == null || aValue === '') return bValue == null || bValue === '' ? 0 : 1;
+      if (bValue == null || bValue === '') return -1;
+      const result =
+        typeof aValue === 'number' && typeof bValue === 'number'
+          ? aValue - bValue
+          : String(aValue).localeCompare(String(bValue), 'zh-TW', { numeric: true });
+      return sortDirection === 'asc' ? result : -result;
     });
+
+  // 分頁：每頁 20 筆；資料變少時（搜尋、刷新）把頁碼夾回範圍內
+  const totalPages = Math.max(1, Math.ceil(filteredData.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pagedData = filteredData.slice(pageStart, pageStart + PAGE_SIZE);
+
+  const sortArrow = (field: keyof UserUsage) =>
+    sortField === field && (
+      <span className={styles.sortIndicator}>
+        {sortDirection === 'asc' ? ' ▲' : ' ▼'}
+      </span>
+    );
   return (
     <div className={styles.container}>
       <Link href="/management" className={styles.backButton}>返回後台管理</Link>
@@ -200,9 +225,12 @@ export default function TokenManagementPage() {
         <div className={styles.filterContainer}>
         <input 
           type="text" 
-          placeholder="按用戶 ID 搜尋..." 
+          placeholder="按用戶 ID、名稱或 Email 搜尋..."
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            setPage(1);
+          }}
         />
         <button 
           className={styles.refreshButton} 
@@ -226,15 +254,25 @@ export default function TokenManagementPage() {
         <div className={styles.loadingOverlay}>載入中，請稍候...</div>
       ) : (
         <>
-          <table className={styles.usersTable}>            <thead>
+          <div className={styles.tableScroll}>
+          <table className={styles.usersTable}>
+            <thead>
               <tr>
                 <th onClick={() => handleSort('userId')}>
-                  用戶 ID 
-                  {sortField === 'userId' && (
-                    <span className={styles.sortIndicator}>
-                      {sortDirection === 'asc' ? ' ▲' : ' ▼'}
-                    </span>
-                  )}
+                  用戶 ID
+                  {sortArrow('userId')}
+                </th>
+                <th onClick={() => handleSort('userName')}>
+                  用戶名稱
+                  {sortArrow('userName')}
+                </th>
+                <th onClick={() => handleSort('email')}>
+                  Email
+                  {sortArrow('email')}
+                </th>
+                <th onClick={() => handleSort('registeredAt')}>
+                  註冊日期
+                  {sortArrow('registeredAt')}
                 </th>
                 <th onClick={() => handleSort('totalTokens')}>
                   已用 Token / Credit
@@ -252,7 +290,6 @@ export default function TokenManagementPage() {
                     </span>
                   )}
                 </th>
-                <th>總額度 Token / Credit</th>
                 <th onClick={() => handleSort('subscription')}>
                   訂閱類型
                   {sortField === 'subscription' && (
@@ -275,9 +312,16 @@ export default function TokenManagementPage() {
             </thead>
             <tbody>
               {filteredData.length > 0 ? (
-                filteredData.map((user) => (
+                pagedData.map((user) => (
                   <tr key={user.userId}>
-                    <td className={styles.userId}>{user.userId}</td>                    <td>
+                    <td className={styles.userId}>{user.userId}</td>
+                    <td className={styles.nowrap}>{user.userName || '—'}</td>
+                    <td className={styles.email}>{user.email || '—'}</td>
+                    <td className={styles.nowrap}>
+                      {user.registeredAt
+                        ? new Date(user.registeredAt).toLocaleDateString('zh-TW')
+                        : '—'}
+                    </td>                    <td>
                       {user.totalTokens.toLocaleString()} / {Math.floor(user.totalTokens / TOKEN_TO_CREDIT_RATIO)}
                     </td>                    <td className={
                       user.remainingTokens <= 0 ? styles.dangerTokens :
@@ -299,8 +343,6 @@ export default function TokenManagementPage() {
                       </div>
                     </td>
                     <td>
-                      {TOKEN_LIMITS[user.subscription as keyof typeof TOKEN_LIMITS].toLocaleString()} / {Math.floor(TOKEN_LIMITS[user.subscription as keyof typeof TOKEN_LIMITS] / TOKEN_TO_CREDIT_RATIO)}
-                    </td>                    <td>
                       {user.subscription.charAt(0).toUpperCase() + user.subscription.slice(1)}
                     </td>
                     <td>
@@ -323,14 +365,59 @@ export default function TokenManagementPage() {
                   </tr>
                 ))
               ) : (
-                <tr>                  <td colSpan={8} style={{ textAlign: 'center' }}>
+                <tr>                  <td colSpan={10} style={{ textAlign: 'center' }}>
                     {filter ? '沒有找到符合條件的用戶' : '沒有用戶數據'}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
-          
+          </div>
+
+          {filteredData.length > PAGE_SIZE && (
+            <nav className={styles.pagination} aria-label="分頁">
+              <button
+                onClick={() => setPage(1)}
+                disabled={currentPage === 1}
+                aria-label="第一頁"
+              >
+                «
+              </button>
+              <button
+                onClick={() => setPage(currentPage - 1)}
+                disabled={currentPage === 1}
+              >
+                上一頁
+              </button>
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setPage(n)}
+                  className={n === currentPage ? styles.pageActive : undefined}
+                  aria-current={n === currentPage ? 'page' : undefined}
+                >
+                  {n}
+                </button>
+              ))}
+              <button
+                onClick={() => setPage(currentPage + 1)}
+                disabled={currentPage === totalPages}
+              >
+                下一頁
+              </button>
+              <button
+                onClick={() => setPage(totalPages)}
+                disabled={currentPage === totalPages}
+                aria-label="最後一頁"
+              >
+                »
+              </button>
+              <span className={styles.pageInfo}>
+                第 {pageStart + 1}–{pageStart + pagedData.length} 筆，共 {filteredData.length} 筆
+              </span>
+            </nav>
+          )}
+
           <div className={styles.status}>
             上次數據更新時間: {lastRefreshTime ? lastRefreshTime.toLocaleString('zh-TW') : '未更新'}
           </div>
