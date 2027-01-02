@@ -284,7 +284,7 @@ export default function EastChristHomePage() {
       </div>
 
       {/* 聊天需要身分，登入確認完才出現；講章閱讀不必等 */}
-      <SermonChat chatType="east-christ-home" title="基督徒之家 AI 助手" />
+      <SermonChat chatType="east-christ-home" unitId="eastChristHome" title="基督徒之家 AI 助手" />
       <IframeAutoHeight />
     </div>
   );

@@ -43,3 +43,10 @@
   object-fit: contain;
   pointer-events: none;
 }
+
+/* 手機版對話框貼齊畫面底部，圖示會蓋住發送鍵；打開時隱藏，用對話框右上角的 ✕ 關閉 */
+@media (max-width: 768px) {
+  .bubbleOpen {
+    display: none;
+  }
+}

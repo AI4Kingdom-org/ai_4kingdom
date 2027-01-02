@@ -6,7 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useChat } from '../../contexts/ChatContext';
 import ConversationList from '../../components/ConversationList';
 import MessageList from '../../components/Chat/MessageList';
-import ChatInput from '../../components/Chat/ChatInput';
+import ScopedChatInput from '../../components/Chat/ScopedChatInput';
 import AIFloatingBubble from '../../components/Chat/AIFloatingBubble';
 import styles from './JianZhuNavigator.module.css';
 
@@ -101,7 +101,7 @@ function JianZhuNavigatorContent() {
           <div className={styles.main}>
             <MessageList messages={displayMessages} isLoading={isLoading} />
             {error && <div className={styles.errorBanner}>{error}</div>}
-            <ChatInput onSend={handleSendMessage} isLoading={isLoading} />
+            <ScopedChatInput onSend={handleSendMessage} isLoading={isLoading} unitId="jianZhu" allNoun="資料" />
           </div>
         </div>
       </div>

@@ -8,6 +8,9 @@ export interface ChatReplyStyle {
 
 export const DEFAULT_CHAT_MAX_OUTPUT_TOKENS = 2500;
 
+/** 搜尋全部文章時，沒有簡短回答設定的助手也要限制長度（實測祝健一題寫到 33 秒，會逾時） */
+export const ALL_ARTICLES_MAX_OUTPUT_TOKENS = 1000;
+
 // Amplify Hosting 不支援串流，整篇寫完才送出，超過約 30 秒就回空白 500。
 // 下列助手的人設是「講章整理」範本，不加限制時一題要 22–55 秒。
 const shortReply = (source: string): ChatReplyStyle => ({

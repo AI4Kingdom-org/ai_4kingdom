@@ -438,7 +438,7 @@ export default function AgapeChurchPage() {
         </div>
 
       {/* 聊天需要身分，登入確認完才出現；講章閱讀不必等 */}
-      <SermonChat chatType="agape-church" title="Agape 教會 AI 助手" />
+      <SermonChat chatType="agape-church" unitId="agape" title="Agape 教會 AI 助手" />
       <IframeAutoHeight />
     </div>
   );

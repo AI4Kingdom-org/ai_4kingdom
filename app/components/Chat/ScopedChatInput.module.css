@@ -1,0 +1,64 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 1rem 0;
+  background: var(--chat-input-bg, #eeeeee);
+  border-top: 1px solid var(--chat-border-color, #e0e0e0);
+  flex-shrink: 0;
+}
+
+/* 輸入框自己的上框線會把切換鍵和輸入框隔開 */
+.bar + div {
+  border-top: none;
+}
+
+.switch {
+  display: flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.switch button {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chat-text-color, #1a1a1a);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.switch button[aria-pressed='true'] {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.switch button:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: #555555;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .bar {
+    padding: 8px 0.75rem 0;
+  }
+
+  .switch button {
+    padding: 8px 12px;
+  }
+}
