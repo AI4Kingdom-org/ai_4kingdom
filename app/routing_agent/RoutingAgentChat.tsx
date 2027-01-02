@@ -5,6 +5,9 @@ import Image from 'next/image';
 import { useRoutingAgent } from './hooks/useRoutingAgent';
 import styles from './RoutingAgentChat.module.css';
 
+/** 對話開始後的最小高度：手機鍵盤開著時可見範圍很小，不能照著縮 */
+const MIN_CHAT_HEIGHT = 520;
+
 interface RoutingAgentChatProps {
   userId: string;
 }
@@ -36,7 +39,7 @@ export default function RoutingAgentChat({ userId }: RoutingAgentChatProps) {
   const [hasStarted, setHasStarted] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -81,12 +84,29 @@ export default function RoutingAgentChat({ userId }: RoutingAgentChatProps) {
     }
   };
 
-  // 當訊息更新時自動滾動到最新
+  // 當訊息更新時捲到最新。只捲對話框本身：scrollIntoView 會連嵌入這一頁的 WordPress 首頁一起捲走
   useEffect(() => {
-    if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages]);
+    const el = messagesContainerRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, isLoading, error]);
+
+  // 對話開始後輸入框在對話框底部，嵌入的 iframe 比螢幕高時會落在畫面外。
+  // 依外層頁面（a4k-iframe-autoheight）回報的可見範圍縮一次高度；外層沒有回應就維持原樣
+  useEffect(() => {
+    if (!hasStarted || window.parent === window) return;
+    const full = window.innerHeight;
+    const requestHeight = (height: number) =>
+      window.parent.postMessage({ type: 'a4k-iframe-height', height }, '*');
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.data?.type !== 'a4k-iframe-viewport') return;
+      window.removeEventListener('message', onMessage);
+      const visibleBottom = Number(event.data.bottom) || full;
+      requestHeight(Math.min(full, Math.max(MIN_CHAT_HEIGHT, visibleBottom)));
+    };
+    window.addEventListener('message', onMessage);
+    requestHeight(full);
+    return () => window.removeEventListener('message', onMessage);
+  }, [hasStarted]);
 
   // 自動調整 textarea 高度
   useEffect(() => {
@@ -157,7 +177,7 @@ export default function RoutingAgentChat({ userId }: RoutingAgentChatProps) {
 
       {/* 對話區域 - 開始後才顯示 */}
       {hasStarted && (
-        <div className={styles.messagesContainer}>
+        <div ref={messagesContainerRef} className={styles.messagesContainer}>
           {messages.length === 0 ? (
             <div
               style={{
@@ -225,8 +245,6 @@ export default function RoutingAgentChat({ userId }: RoutingAgentChatProps) {
           )}
 
           {error && <div className={styles.errorMessage}>{error}</div>}
-
-          <div ref={messagesEndRef} />
         </div>
       )}
 
