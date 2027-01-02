@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef } from 'react';
+import { readNdjson } from '@/app/lib/ndjson';
 
 export interface Message {
   id: string;
@@ -15,8 +16,9 @@ export function useRoutingAgent({ userId }: UseRoutingAgentOptions) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /* 保留 ref 供未來擴展（如 sessionId），目前未使用 */
-  const _sessionRef = useRef<string | null>(null);
+  /* 送出時要讀到最新的對話；setState 的 updater 不保證立刻執行，不能拿來讀值 */
+  const messagesRef = useRef<Message[]>(messages);
+  messagesRef.current = messages;
 
   const sendMessage = useCallback(async (content: string) => {
     if (!content.trim()) {
@@ -25,13 +27,6 @@ export function useRoutingAgent({ userId }: UseRoutingAgentOptions) {
     }
 
     if (isLoading) return;
-
-    /* 讀取當前 messages 的快照，作為對話歷史傳給 API */
-    let currentMessages: Message[] = [];
-    setMessages((prev) => {
-      currentMessages = prev;
-      return prev;
-    });
 
     try {
       setIsLoading(true);
@@ -48,7 +43,7 @@ export function useRoutingAgent({ userId }: UseRoutingAgentOptions) {
       setMessages((prev) => [...prev, userMessage]);
 
       // 組合對話歷史（不含剛加入的用戶訊息，以免重複）
-      const history = currentMessages.map((m) => ({
+      const history = messagesRef.current.map((m) => ({
         role: m.role,
         content: m.content,
       }));
@@ -76,55 +71,24 @@ export function useRoutingAgent({ userId }: UseRoutingAgentOptions) {
       }
 
       // 處理流式回應
-      const reader = response.body?.getReader();
-      if (!reader) {
+      if (!response.body) {
         throw new Error('無法讀取回應流');
       }
 
       let assistantContent = '';
-      const assistantMessage: Message = {
-        id: `msg_${Date.now()}_assistant`,
-        role: 'assistant',
-        content: '',
-        timestamp: new Date(),
-      };
+      const assistantId = `msg_${Date.now()}_assistant`;
+      const timestamp = new Date();
 
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = new TextDecoder().decode(value);
-          const lines = chunk.split('\n');
-
-          for (const line of lines) {
-            if (!line.trim()) continue;
-
-            try {
-              const data = JSON.parse(line);
-              if (data?.content) {
-                assistantContent += data.content;
-              }
-            } catch {
-              // 忽略解析失敗的行
-            }
-          }
-
-          // 即時更新訊息
-          assistantMessage.content = assistantContent;
-          setMessages((prev) => {
-            const existing = prev.find((m) => m.id === assistantMessage.id);
-            if (existing) {
-              return prev.map((m) =>
-                m.id === assistantMessage.id ? assistantMessage : m
-              );
-            }
-            return [...prev, assistantMessage];
-          });
-        }
-      } finally {
-        reader.releaseLock();
-      }
+      await readNdjson(response.body, (data) => {
+        if (!data?.content) return;
+        assistantContent += data.content;
+        const reply: Message = { id: assistantId, role: 'assistant', content: assistantContent, timestamp };
+        setMessages((prev) =>
+          prev.some((m) => m.id === assistantId)
+            ? prev.map((m) => (m.id === assistantId ? reply : m))
+            : [...prev, reply]
+        );
+      });
 
       if (!assistantContent) {
         setError('未收到有效的回應');
@@ -142,7 +106,6 @@ export function useRoutingAgent({ userId }: UseRoutingAgentOptions) {
   const resetConversation = useCallback(() => {
     setMessages([]);
     setError(null);
-    _sessionRef.current = null;
   }, []);
 
   return {

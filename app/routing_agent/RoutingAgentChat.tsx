@@ -11,7 +11,7 @@ interface RoutingAgentChatProps {
 
 /** 將訊息內容中的 URL 轉成可點擊連結 */
 function renderWithLinks(text: string): React.ReactNode[] {
-  const URL_REGEX = /(https?:\/\/[^\s\u3000\uff0c\uff01\u3002\uff1f\u300a\u300b\u300c\u300d\u300e\u300f\u3010\u3011\u3014\u3015\u3016\u3017]+)/g;
+  const URL_REGEX = /(https?:\/\/[^\s)\]*\u3000\uff0c\uff01\u3002\uff1f\u300a\u300b\u300c\u300d\u300e\u300f\u3010\u3011\u3014\u3015\u3016\u3017]+)/g;
   const parts = text.split(URL_REGEX);
   return parts.map((part, i) => {
     if (URL_REGEX.test(part)) {
