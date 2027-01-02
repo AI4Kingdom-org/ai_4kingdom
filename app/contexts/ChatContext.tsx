@@ -5,6 +5,7 @@ import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
 import { ChatType } from '../config/chatTypes';
 import { useAuth } from '../contexts/AuthContext';
 import { getConcernLabel } from '../types/homeschool';
+import { sermonForChat } from '@/app/lib/selectedSermon';
 
 // 自訂事件總線，用於跨組件通信
 export const ChatEvents = {
@@ -365,6 +366,7 @@ export function ChatProvider({
         // 使用流式 API 發送請求
         // 判斷是否為 agape 單位（以 localStorage 選檔案時可能保存 unitId 或直接依賴 URL）
     let unitId: string | undefined;
+        let sermonUnitId: string | undefined;
         try {
           if (typeof window !== 'undefined') {
     if (window.location.pathname.includes('agape-church')) unitId = 'agape';
@@ -374,6 +376,7 @@ export function ChatProvider({
   else if (window.location.pathname.includes('chinese-pastor-network')) unitId = 'chinesePastorNetwork';
   else if (window.location.pathname.includes('zhiming-yuan')) unitId = 'zhiming-yuan';
       else {
+              sermonUnitId = 'default';
               // 可擴充：從 localStorage 或 config 取得
               const storedUnit = localStorage.getItem('currentUnitId');
               if (storedUnit) unitId = storedUnit;
@@ -381,15 +384,8 @@ export function ChatProvider({
           }
         } catch {}
 
-        // 文档列表選定的講章（由各單位頁面寫入 localStorage）；後端會驗證是否屬於本助手，
-        // 屬於則把 RAG 檢索限縮到這篇，否則搜尋整庫。
-        let selectedFileId: string | undefined;
-        try {
-          if (typeof window !== 'undefined') {
-            const sid = localStorage.getItem('selectedFileId');
-            if (sid) selectedFileId = sid;
-          }
-        } catch {}
+        // 文档列表選定的講章；後端會驗證是否屬於本助手，屬於則把 RAG 檢索限縮到這篇，否則搜尋整庫。
+        const selectedFileId = sermonForChat(sermonUnitId ?? unitId ?? 'default');
 
         // 若為 homeschool，在建立回應前構建標頭摘要
         let replyHeader = '';

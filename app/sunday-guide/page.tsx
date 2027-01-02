@@ -9,6 +9,7 @@ import styles from './SundayGuide.module.css';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
 import { useAuth } from '../contexts/AuthContext';
 import { openAuthenticatedDownload } from '../utils/openAuthenticatedDownload';
+import { rememberSermon } from '@/app/lib/selectedSermon';
 
 interface ProcessedContent {
   summary: string;
@@ -269,8 +270,7 @@ export default function SundayGuide() {
                       className={`${styles.recentFileItem} ${selectedFileId === file.fileId ? styles.selected : ''}`}
                       onClick={() => {
                         setSelectedFileId(file.fileId);
-                        localStorage.setItem('selectedFileId', file.fileId);
-                        localStorage.setItem('selectedFileName', file.fileName);
+                        rememberSermon('default', file.fileId, file.fileName);
                         const channel = new BroadcastChannel('file-selection');
                         channel.postMessage({
                           type: 'FILE_SELECTED',

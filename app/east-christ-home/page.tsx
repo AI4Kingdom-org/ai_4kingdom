@@ -12,6 +12,7 @@ import { openAuthenticatedDownload } from '../utils/openAuthenticatedDownload';
 import ReactMarkdown from 'react-markdown';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
 import { getSundayGuideUnitConfig } from '../config/constants';
+import { lastSermonId, rememberSermon } from '@/app/lib/selectedSermon';
 
 interface ProcessedContent {
   summary: string;
@@ -66,16 +67,14 @@ export default function EastChristHomePage() {
 
   useEffect(() => {
     if (allFiles.length === 0) return;
-    const storedId = localStorage.getItem('selectedFileId');
+    const storedId = lastSermonId('eastChristHome');
     const wantedId = selectedFileId || storedId;
     const target = (wantedId ? allFiles.find(f => f.fileId === wantedId) : null) || allFiles[0];
     if (!target) return;
     setSelectedFileId(target.fileId);
-    // localStorage 永遠反映清單目前選中的講章（含載入時預設最新一篇）；Chat 以此為檢索範圍
+    // 含載入時的預設最新一篇；Chat 以此為檢索範圍
     const displayName = target.fileName || target.sermonTitle || '';
-    localStorage.setItem('selectedFileId', target.fileId);
-    // 檔名要跟著 ID 一起更新，否則會顯示上一個教會頁留下的檔名
-    localStorage.setItem('selectedFileName', displayName);
+    rememberSermon('eastChristHome', target.fileId, displayName);
     setNavFileName(displayName);
     setNavUploadTime(target.uploadDate);
   }, [allFiles]);
@@ -157,8 +156,7 @@ export default function EastChristHomePage() {
     setNavFileName(displayName);
     setNavUploadTime(file?.uploadDate || '');
     try {
-      localStorage.setItem('selectedFileId', fileId);
-      localStorage.setItem('selectedFileName', displayName);
+      rememberSermon('eastChristHome', fileId, displayName);
       localStorage.setItem('currentUnitId', 'eastChristHome');
       const channel = new BroadcastChannel('file-selection');
       channel.postMessage({ type: 'FILE_SELECTED', assistantId: eastUnit.assistantId, fileId, fileName: displayName, ts: Date.now() });

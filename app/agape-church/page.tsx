@@ -12,6 +12,7 @@ import { openAuthenticatedDownload } from '../utils/openAuthenticatedDownload';
 import ReactMarkdown from 'react-markdown';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
+import { lastSermonId, rememberSermon } from '@/app/lib/selectedSermon';
 
 interface ProcessedContent {
   summary: string;
@@ -67,17 +68,14 @@ export default function AgapeChurchPage() {
   // Restore selected file from localStorage once files load
   useEffect(() => {
     if (allFiles.length === 0) return;
-    const storedId = localStorage.getItem('selectedFileId');
+    const storedId = lastSermonId('agape');
     const wantedId = selectedFileId || storedId;
     const target = (wantedId ? allFiles.find(f => f.fileId === wantedId) : null) || allFiles[0];
     if (!target) return;
     setSelectedFileId(target.fileId);
-    // 讓 localStorage 永遠反映「清單目前選中的講章」（含載入時的預設最新一篇），
-    // Chat 即以此為檢索範圍；stale / 不存在的值會被校正成最新一篇。
+    // 含載入時的預設最新一篇；Chat 以此為檢索範圍
     const displayName = target.fileName || target.sermonTitle || '';
-    localStorage.setItem('selectedFileId', target.fileId);
-    // 檔名要跟著 ID 一起更新，否則會顯示上一個教會頁留下的檔名
-    localStorage.setItem('selectedFileName', displayName);
+    rememberSermon('agape', target.fileId, displayName);
     setNavFileName(displayName);
     setNavUploadTime(target.uploadDate);
   }, [allFiles]);
@@ -161,8 +159,7 @@ export default function AgapeChurchPage() {
     setNavFileName(displayName);
     setNavUploadTime(file?.uploadDate || '');
     try {
-      localStorage.setItem('selectedFileId', fileId);
-      if (file) localStorage.setItem('selectedFileName', file.fileName);
+      rememberSermon('agape', fileId, displayName);
       const channel = new BroadcastChannel('file-selection');
       channel.postMessage({
         type: 'FILE_SELECTED',

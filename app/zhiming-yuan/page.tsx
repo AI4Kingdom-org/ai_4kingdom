@@ -7,6 +7,7 @@ import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
 import { ASSISTANT_IDS } from '../config/constants';
+import { lastSermonId, rememberSermon } from '@/app/lib/selectedSermon';
 
 // DynamoDB 內容讀取：批次腳本以 SUNDAY_GUIDE 助手 ID 寫入，待遷移後改為 ZHIMING_YUAN
 const ZHIMING_CONTENT_ASSISTANT = ASSISTANT_IDS.SUNDAY_GUIDE;
@@ -121,13 +122,14 @@ export default function ZhimingYuanPage() {
   // ── Restore selected file from localStorage once list loads ──
   useEffect(() => {
     if (allFiles.length === 0) return;
-    const storedId = typeof window !== 'undefined' ? localStorage.getItem('zhiming_selectedFileId') : null;
+    const storedId = lastSermonId('zhiming-yuan');
     const target = (storedId ? allFiles.find(f => f.fileId === storedId) : null) || allFiles[0];
     if (!target) return;
     if (!selectedFileId) setSelectedFileId(target.fileId);
-    // 同步共用鍵，供 ChatContext / Chat RAG 以「清單目前選中的講章」為檢索範圍
-    if (typeof window !== 'undefined') localStorage.setItem('selectedFileId', target.fileId);
-    setNavFileName(target.fileName.replace(/\.pdf$/i, ''));
+    const displayName = target.fileName.replace(/\.pdf$/i, '');
+    // 含載入時的預設；Chat 以此為檢索範圍
+    rememberSermon('zhiming-yuan', target.fileId, displayName);
+    setNavFileName(displayName);
     setNavUploadTime(target.uploadDate);
   }, [allFiles]);
 
@@ -169,12 +171,7 @@ export default function ZhimingYuanPage() {
       const displayName = file.fileName.replace(/\.pdf$/i, '');
       setNavFileName(displayName);
       setNavUploadTime(file.uploadDate);
-      try {
-        localStorage.setItem('zhiming_selectedFileId', fileId);
-        localStorage.setItem('selectedFileId', fileId); // 共用鍵：供 Chat RAG 限縮
-      } catch {
-        // ignore
-      }
+      rememberSermon('zhiming-yuan', fileId, displayName);
     }
   };
 

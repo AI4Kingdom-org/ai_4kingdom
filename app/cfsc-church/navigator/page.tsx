@@ -13,6 +13,7 @@ import { getSundayGuideUnitConfig } from '../../config/constants';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../../config/constants';
 import ReactMarkdown from 'react-markdown';
 import { openAuthenticatedDownload } from '../../utils/openAuthenticatedDownload';
+import { lastSermonId, rememberSermon } from '@/app/lib/selectedSermon';
 
 type GuideMode = 'summary' | 'devotional' | 'bible' | null;
 
@@ -100,15 +101,13 @@ function CfscChurchNavigatorContent() {
           fileId: r.fileId
         }));
         setFileList(mapped);
-        const storedId = typeof window !== 'undefined' ? localStorage.getItem('selectedFileId') : null;
+        const storedId = lastSermonId('cfscChurch');
         const storedItem = storedId ? mapped.find(m => m.fileUniqueId === storedId) : null;
         const target = storedItem || mapped[0];
         const displayName = (f: CfscChurchRecord) => f.fileName || f.sermonTitle || '';
         setSelectedFileUniqueId(target.fileUniqueId);
-        // localStorage 反映清單目前選中的講章（含載入預設）；Chat 以此為檢索範圍
-        if (typeof window !== 'undefined') localStorage.setItem('selectedFileId', target.fileUniqueId);
         setFileName(displayName(target));
-        if (typeof window !== 'undefined') localStorage.setItem('selectedFileName', displayName(target));
+        rememberSermon('cfscChurch', target.fileUniqueId, displayName(target));
         setUploadTime(new Date(target.uploadTime).toLocaleDateString('zh-TW'));
       } else {
         setFileList([]);
@@ -127,8 +126,7 @@ function CfscChurchNavigatorContent() {
 
   const broadcastSelection = (fileId: string, name: string) => {
     try {
-      localStorage.setItem('selectedFileId', fileId);
-      localStorage.setItem('selectedFileName', name);
+      rememberSermon('cfscChurch', fileId, name);
       localStorage.setItem('currentUnitId', 'cfscChurch');
       const channel = new BroadcastChannel('file-selection');
       channel.postMessage({
