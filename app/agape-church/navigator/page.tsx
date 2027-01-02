@@ -12,6 +12,7 @@ import chatStyles from './chat.module.css';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../../config/constants';
 import ReactMarkdown from 'react-markdown';
 import { openAuthenticatedDownload } from '../../utils/openAuthenticatedDownload';
+import { lastSermonId, rememberSermon } from '@/app/lib/selectedSermon';
 
 // Reuse same type of modes
 type GuideMode = 'summary' | 'devotional' | 'bible' | null;
@@ -102,15 +103,13 @@ function AgapeNavigatorContent() {
           }));
         setFileList(mapped);
         // 先嘗試從 localStorage 恢復選擇
-        const storedId = typeof window !== 'undefined' ? localStorage.getItem('selectedFileId') : null;
+        const storedId = lastSermonId('agape');
         const storedItem = storedId ? mapped.find(m => m.fileUniqueId === storedId) : null;
         const target = storedItem || mapped[0];
         setSelectedFileUniqueId(target.fileUniqueId);
-        // localStorage 反映清單目前選中的講章（含載入預設）；Chat 以此為檢索範圍
-        if (typeof window !== 'undefined') localStorage.setItem('selectedFileId', target.fileUniqueId);
         const displayName = (f: AgapeRecord) => f.fileName || f.sermonTitle || '';
         setFileName(displayName(target));
-        if (typeof window !== 'undefined') localStorage.setItem('selectedFileName', displayName(target));
+        rememberSermon('agape', target.fileUniqueId, displayName(target));
         setUploadTime(new Date(target.uploadTime).toLocaleDateString('zh-TW'));
       } else {
         setFileList([]);
@@ -130,8 +129,7 @@ function AgapeNavigatorContent() {
   // 廣播選擇函數
   const broadcastSelection = (fileId: string, name: string) => {
     try {
-      localStorage.setItem('selectedFileId', fileId);
-      localStorage.setItem('selectedFileName', name);
+      rememberSermon('agape', fileId, name);
       const channel = new BroadcastChannel('file-selection');
       channel.postMessage({
         type: 'FILE_SELECTED',

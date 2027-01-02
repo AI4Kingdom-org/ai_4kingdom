@@ -9,7 +9,8 @@
     "lint": "next lint",
     "test:security": "node --import tsx --test app/lib/security.test.ts",
     "test:chat": "node --import tsx --test app/lib/chatReply.test.ts",
-    "test:members": "node --import tsx --test app/lib/wpMembers.test.ts"
+    "test:members": "node --import tsx --test app/lib/wpMembers.test.ts",
+    "test:sermon": "node --import tsx --test app/lib/selectedSermon.test.ts"
   },
   "dependencies": {
     "@aws-amplify/auth": "^6.7.0",

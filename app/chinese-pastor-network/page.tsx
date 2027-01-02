@@ -12,6 +12,7 @@ import { openAuthenticatedDownload } from '../utils/openAuthenticatedDownload';
 import ReactMarkdown from 'react-markdown';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
+import { lastSermonId, rememberSermon } from '@/app/lib/selectedSermon';
 
 interface ProcessedContent {
   summary: string;
@@ -64,16 +65,14 @@ export default function ChinesePastorNetworkPage() {
 
   useEffect(() => {
     if (allFiles.length === 0) return;
-    const storedId = localStorage.getItem('selectedFileId');
+    const storedId = lastSermonId('chinesePastorNetwork');
     const wantedId = selectedFileId || storedId;
     const target = (wantedId ? allFiles.find(f => f.fileId === wantedId) : null) || allFiles[0];
     if (!target) return;
     setSelectedFileId(target.fileId);
-    // localStorage 永遠反映清單目前選中的講章（含載入時預設最新一篇）；Chat 以此為檢索範圍
+    // 含載入時的預設最新一篇；Chat 以此為檢索範圍
     const displayName = target.fileName || target.sermonTitle || '';
-    localStorage.setItem('selectedFileId', target.fileId);
-    // 檔名要跟著 ID 一起更新，否則會顯示上一個教會頁留下的檔名
-    localStorage.setItem('selectedFileName', displayName);
+    rememberSermon('chinesePastorNetwork', target.fileId, displayName);
     setNavFileName(displayName);
     setNavUploadTime(target.uploadDate);
   }, [allFiles]);
@@ -146,8 +145,7 @@ export default function ChinesePastorNetworkPage() {
     setNavFileName(displayName);
     setNavUploadTime(file?.uploadDate || '');
     try {
-      localStorage.setItem('selectedFileId', fileId);
-      if (file) localStorage.setItem('selectedFileName', file.fileName);
+      rememberSermon('chinesePastorNetwork', fileId, displayName);
       const channel = new BroadcastChannel('file-selection');
       channel.postMessage({ type: 'FILE_SELECTED', assistantId: ASSISTANT_IDS.CHINESE_PASTOR_NETWORK, fileId, fileName: file?.fileName || '', ts: Date.now() });
       channel.close();

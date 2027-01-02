@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSermonList } from '../utils/useSermonList';
 import styles from '../sunday-guide-v2/SundayGuide.module.css';
 import { ASSISTANT_IDS, VECTOR_STORE_IDS } from '../config/constants';
+import { rememberSermon } from '@/app/lib/selectedSermon';
 
 interface ProcessedContent {
   summary: string;
@@ -112,8 +113,7 @@ export default function JianZhuPage() {
   const handleSelectFile = (fileId: string, fileName: string) => {
     setSelectedFileId(fileId);
     try {
-      localStorage.setItem('selectedFileId', fileId);
-      localStorage.setItem('selectedFileName', fileName);
+      rememberSermon('jianZhu', fileId, fileName);
       localStorage.setItem('currentUnitId', 'jianZhu');
       const channel = new BroadcastChannel('file-selection');
       channel.postMessage({
